@@ -1,0 +1,8 @@
+# Refresh every area × facing from Open-Meteo every 3 hours (180 calls/run).
+SHELL=/bin/sh
+PATH=/usr/local/bin:/usr/bin:/bin
+SHAMS_DATA=/app/data
+SHAMS_DB=/var/lib/shams/shams.sqlite3
+PYTHONPATH=/app/backend
+TZ=Africa/Khartoum
+5 */3 * * * shams cd /app/backend && python -m shams_api.refresh >> /proc/1/fd/1 2>&1

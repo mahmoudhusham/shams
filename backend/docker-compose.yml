@@ -1,0 +1,13 @@
+# docker compose -f backend/docker-compose.yml up --build
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    ports:
+      - "8000:8000"
+    volumes:
+      - shams-data:/var/lib/shams
+    restart: unless-stopped
+volumes:
+  shams-data:

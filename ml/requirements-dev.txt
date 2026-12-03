@@ -1,0 +1,4 @@
+-r requirements.txt
+mlflow>=2.14
+pytest>=8
+ruff>=0.6

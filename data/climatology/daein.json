@@ -1,0 +1,104 @@
+{
+ "area": "daein",
+ "lat": 11.4614,
+ "lon": 26.1283,
+ "source": "NASA POWER climatology (power.larc.nasa.gov)",
+ "months": [
+  {
+   "month": 1,
+   "ghi_kwh_m2_day": 6.242,
+   "t2m_c": 23.25,
+   "t2m_min_c": 6.82,
+   "t2m_max_c": 40.58,
+   "t2m_range_c": 17.91
+  },
+  {
+   "month": 2,
+   "ghi_kwh_m2_day": 6.678,
+   "t2m_c": 26.51,
+   "t2m_min_c": 9.72,
+   "t2m_max_c": 42.88,
+   "t2m_range_c": 18.41
+  },
+  {
+   "month": 3,
+   "ghi_kwh_m2_day": 7.008,
+   "t2m_c": 29.47,
+   "t2m_min_c": 14.53,
+   "t2m_max_c": 44.22,
+   "t2m_range_c": 17.99
+  },
+  {
+   "month": 4,
+   "ghi_kwh_m2_day": 7.113,
+   "t2m_c": 31.79,
+   "t2m_min_c": 17.02,
+   "t2m_max_c": 44.45,
+   "t2m_range_c": 17.18
+  },
+  {
+   "month": 5,
+   "ghi_kwh_m2_day": 6.774,
+   "t2m_c": 32.65,
+   "t2m_min_c": 20.29,
+   "t2m_max_c": 45.18,
+   "t2m_range_c": 14.26
+  },
+  {
+   "month": 6,
+   "ghi_kwh_m2_day": 6.228,
+   "t2m_c": 31.57,
+   "t2m_min_c": 21.82,
+   "t2m_max_c": 42.94,
+   "t2m_range_c": 11.69
+  },
+  {
+   "month": 7,
+   "ghi_kwh_m2_day": 5.713,
+   "t2m_c": 28.77,
+   "t2m_min_c": 20.63,
+   "t2m_max_c": 41.23,
+   "t2m_range_c": 10.4
+  },
+  {
+   "month": 8,
+   "ghi_kwh_m2_day": 5.591,
+   "t2m_c": 27.24,
+   "t2m_min_c": 20.42,
+   "t2m_max_c": 40.17,
+   "t2m_range_c": 9.59
+  },
+  {
+   "month": 9,
+   "ghi_kwh_m2_day": 6.079,
+   "t2m_c": 27.89,
+   "t2m_min_c": 19.58,
+   "t2m_max_c": 41.28,
+   "t2m_range_c": 11.15
+  },
+  {
+   "month": 10,
+   "ghi_kwh_m2_day": 6.237,
+   "t2m_c": 28.6,
+   "t2m_min_c": 15.74,
+   "t2m_max_c": 41.17,
+   "t2m_range_c": 14.22
+  },
+  {
+   "month": 11,
+   "ghi_kwh_m2_day": 6.305,
+   "t2m_c": 26.12,
+   "t2m_min_c": 11.37,
+   "t2m_max_c": 40.23,
+   "t2m_range_c": 17.17
+  },
+  {
+   "month": 12,
+   "ghi_kwh_m2_day": 6.07,
+   "t2m_c": 23.62,
+   "t2m_min_c": 8.15,
+   "t2m_max_c": 39.05,
+   "t2m_range_c": 17.42
+  }
+ ]
+}

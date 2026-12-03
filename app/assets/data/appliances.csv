@@ -1,0 +1,41 @@
+id,name_ar,name_en,default_w,type,default_duty,icon
+fridge,ثلاجة,Fridge,150,fridge,0.4,fridge
+fridge_small,ثلاجة صغيرة,Small fridge,90,fridge,0.4,fridge
+freezer,فريزر,Freezer,200,fridge,0.5,fridge
+water_cooler,مبرد مياه (كولر),Water cooler,120,fridge,0.5,water
+ceiling_fan,مروحة سقف,Ceiling fan,75,fan,1,fan
+stand_fan,مروحة عمود,Standing fan,55,fan,1,fan
+air_cooler,مكيف صحراوي,Desert air cooler,200,motor,1,cooler
+ac_1ton,مكيف 1 طن,Air conditioner 1 ton,1100,motor,0.7,ac
+ac_1_5ton,مكيف 1.5 طن,Air conditioner 1.5 ton,1600,motor,0.7,ac
+led,لمبة LED,LED bulb,9,light,1,bulb
+led_tube,نيون LED,LED tube,18,light,1,bulb
+cfl,لمبة توفير,Energy-saving bulb,20,light,1,bulb
+outdoor_light,كشاف خارجي,Outdoor flood light,50,light,1,bulb
+tv,تلفزيون,TV,80,electronics,1,tv
+tv_large,تلفزيون كبير,Large TV,150,electronics,1,tv
+receiver,رسيفر,Satellite receiver,20,electronics,1,tv
+router,راوتر إنترنت,Wi-Fi router,10,electronics,1,wifi
+phone_charger,شاحن موبايل,Phone charger,10,electronics,1,phone
+laptop,لابتوب,Laptop,60,electronics,1,laptop
+desktop_pc,كمبيوتر مكتبي,Desktop computer,200,electronics,1,laptop
+radio,راديو,Radio,10,electronics,1,radio
+water_pump,طلمبة موية,Water pump,750,motor,1,pump
+water_pump_small,طلمبة صغيرة,Small water pump,370,motor,1,pump
+washing_machine,غسالة,Washing machine,500,motor,0.5,washer
+iron,مكواة,Clothes iron,1000,heater,0.5,iron
+kettle,كفتيرة كهربائية,Electric kettle,1500,heater,1,kettle
+blender,خلاط,Blender,350,motor,1,blender
+microwave,مايكرويف,Microwave,1000,heater,1,microwave
+electric_stove,بوتجاز كهربائي,Electric hot plate,1500,heater,0.6,stove
+hair_dryer,سشوار,Hair dryer,1200,heater,1,dryer
+sewing_machine,ماكينة خياطة,Sewing machine,100,motor,1,sewing
+cctv,كاميرات مراقبة,CCTV cameras,15,electronics,1,camera
+speaker,سماعة/مكبر صوت,Speaker / amplifier,50,electronics,1,speaker
+mosquito,طارد ناموس,Mosquito repeller,5,electronics,1,plug
+medical,جهاز طبي (أكسجين/نيبولايزر),Medical device (oxygen/nebuliser),300,motor,1,medical
+shop_fridge,ثلاجة عرض (دكان),Display fridge (shop),350,fridge,0.5,fridge
+shop_freezer,فريزر دكان,Chest freezer (shop),250,fridge,0.5,fridge
+grinder,مطحنة,Grinder,750,motor,1,blender
+printer,طابعة,Printer,50,electronics,1,laptop
+water_heater,سخان موية,Water heater,2000,heater,0.5,kettle

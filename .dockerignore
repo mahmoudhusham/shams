@@ -1,0 +1,8 @@
+**/.dart_tool
+**/build
+app/
+packages/
+ml/mlruns
+**/__pycache__
+**/*.sqlite3
+.git

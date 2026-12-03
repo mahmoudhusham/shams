@@ -1,0 +1,23 @@
+# Flutter / Dart
+.dart_tool/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+app/android/local.properties
+app/android/.gradle/
+app/android/app/debug
+app/android/app/profile
+app/android/app/release
+# Python
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.sqlite3
+# MLflow (local tracking + registry)
+ml/mlflow.db
+ml/mlruns/
+ml/mlartifacts/
+# scratch
+.test_out.txt

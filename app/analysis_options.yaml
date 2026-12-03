@@ -1,0 +1,15 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - android/**
+  errors:
+    # This Flutter channel is mid-way through splitting material.dart into
+    # package:material_ui; the old import still works and stays until stable.
+    deprecated_member_use: ignore
+
+linter:
+  rules:
+    # ResultCard takes `child` before `actions` for readability.
+    sort_child_properties_last: false

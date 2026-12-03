@@ -1,0 +1,19 @@
+{
+  "intercept": 0.9556868890546908,
+  "seasonal_cos": 0.00946521110529655,
+  "seasonal_sin": 0.043870208085192174,
+  "dust_coef": 0.03043529857965578,
+  "trained_on": "synthetic",
+  "metrics": {
+    "mape_baseline": 20.715872061268602,
+    "mape_corrected": 13.22042116651726,
+    "mape_baseline_warm": 20.992591060936196,
+    "mape_corrected_warm": 13.411421901739788,
+    "n_days": 3054.0,
+    "mape_corrected_neutral_prior": 13.166510072646078,
+    "implied_dust_slope": 0.3181534831876153,
+    "drift_precision": 0.6608695652173913,
+    "drift_recall": 0.5100671140939598,
+    "drift_alarms": 115.0
+  }
+}
