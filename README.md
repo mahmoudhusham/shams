@@ -53,6 +53,8 @@ cd packages/shams_engine; dart run bin/synth_logs.dart
 cd ml; pip install -r requirements-dev.txt; pytest; python -m shams_ml.train
 ```
 
+**Public forecast server:** on a Linux server with Docker, point a domain at it, then run `DOMAIN=your.domain docker compose -f backend/docker-compose.prod.yml up -d --build` (Caddy adds HTTPS). Set the GitHub Actions variable `SHAMS_API` to `https://your.domain` and re-run CI; the APK it builds uses that server.
+
 After changing anything in `data/`, run `python scripts/sync_assets.py`. CI fails if the app's copy is out of date.
 
 ## How the pieces fit

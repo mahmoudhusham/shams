@@ -20,7 +20,9 @@ import 'services.dart';
 
 /// Backend base URL: `--dart-define=SHAMS_API=https://api.example.org`.
 /// Default targets a local backend from the Android emulator.
-const kApiBase = String.fromEnvironment('SHAMS_API', defaultValue: 'http://10.0.2.2:8000');
+/// An empty define (CI with no `SHAMS_API` variable set) also uses the default.
+const _apiDefine = String.fromEnvironment('SHAMS_API');
+const kApiBase = _apiDefine == '' ? 'http://10.0.2.2:8000' : _apiDefine;
 
 class PrefsStore implements KeyValueStore {
   final SharedPreferences prefs;

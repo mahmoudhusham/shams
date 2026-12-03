@@ -48,7 +48,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build apk --debug
+      - run: flutter build apk --debug --dart-define=SHAMS_API=${{ vars.SHAMS_API }}
       - uses: actions/upload-artifact@v4
         with:
           name: shams-debug-apk
