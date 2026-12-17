@@ -155,7 +155,19 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > android/upload.jks
+            # Tolerate line breaks and spaces from copy/paste.
+            if ! printf '%s' "$KEYSTORE_B64" | tr -d '[:space:]' | base64 -d > android/upload.jks 2>/dev/null; then
+              echo "::error::ANDROID_KEYSTORE_B64 is not valid base64 (${#KEYSTORE_B64} characters). Paste the secret again: README, step 4."
+              exit 1
+            fi
+            echo "Keystore SHA-256 (compare with your file): $(sha256sum android/upload.jks | cut -d' ' -f1)"
+            for v in KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+              [ -n "${!v}" ] || { echo "::error::Secret ANDROID_${v} is missing"; exit 1; }
+            done
+            if ! keytool -list -keystore android/upload.jks -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+              echo "::error::Keystore opened, but ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS does not match it."
+              exit 1
+            fi
             printf 'storeFile=../upload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
             echo "label=signed" >> "$GITHUB_OUTPUT"
