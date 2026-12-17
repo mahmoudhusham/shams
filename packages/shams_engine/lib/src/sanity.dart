@@ -31,6 +31,7 @@ const Map<String, SanityRange> kSanity = {
   'deviceHours': SanityRange(0, 24),
   'fridgeKWhYear': SanityRange(50, 1500),
   'loadW': SanityRange(20, 8000),
+  'switchOffV': SanityRange(8, 70),
   'pvW': SanityRange(0, 30000),
   'dailyKWh': SanityRange(0, 150),
 };

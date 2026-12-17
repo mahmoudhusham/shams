@@ -1,13 +1,23 @@
-# docker compose -f backend/docker-compose.yml up --build
+# Local development: API + Postgres.
+#   docker compose -f backend/docker-compose.yml up --build
 services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: shams
+    ports:
+      - "5432:5432"
+    volumes:
+      - shams-pg:/var/lib/postgresql/data
   api:
     build:
       context: ..
       dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://postgres:shams@db:5432/postgres
     ports:
       - "8000:8000"
-    volumes:
-      - shams-data:/var/lib/shams
-    restart: unless-stopped
+    depends_on:
+      - db
 volumes:
-  shams-data:
+  shams-pg:

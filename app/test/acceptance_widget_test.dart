@@ -149,9 +149,9 @@ void main() {
     await disposeApp(tester, state);
   });
 
-  testWidgets('Backend down: shows the last cached forecast with its age', (tester) async {
+  testWidgets('Forecast files unreachable: shows the last cached forecast with its age', (tester) async {
     final store = storeWith(workedProfile())
-      ..data['forecast:omdurman:south'] = jsonEncode(forecastJson(age: const Duration(hours: 3)));
+      ..data['forecast:omdurman'] = jsonEncode(forecastJson(age: const Duration(hours: 3)));
     final state = await pumpApp(tester, store: store);
     await tester.runAsync(state.refreshForecast); // OfflineApi throws → cache
     await tester.pumpAndSettle();
@@ -162,14 +162,32 @@ void main() {
     await disposeApp(tester, state);
   });
 
-  testWidgets('Online: fresh forecast is used and attributed', (tester) async {
-    final f = Forecast.fromJson(forecastJson(age: const Duration(minutes: 20)));
-    final state = await pumpApp(tester, store: storeWith(workedProfile()), api: FakeApi(f));
+  testWidgets('Forecast files unreachable and nothing cached: climatology, "estimate (no forecast)"', (tester) async {
+    final state = await pumpApp(tester, store: storeWith(workedProfile()));
+    await tester.runAsync(state.refreshForecast);
+    await tester.pumpAndSettle();
+    expect(state.plan!.source, WeatherSource.climatology);
+    await scrollTo(tester, textHas('no forecast'));
+    await disposeApp(tester, state);
+  });
+
+  testWidgets('Online: the area file is downloaded once, cached, and attributed', (tester) async {
+    final api = FakeApi(forecastJson(age: const Duration(minutes: 20)));
+    final store = storeWith(workedProfile());
+    final state = await pumpApp(tester, store: store, api: api);
     await tester.runAsync(state.refreshForecast);
     await tester.pumpAndSettle();
     expect(state.plan!.source, WeatherSource.forecast);
+    expect(api.calls, 1);
+    expect(store.data['forecast:omdurman'], contains('generated_at'));
     await scrollTo(tester, textHas('Updated'));
     expect(textHas('Open-Meteo.com (CC BY 4.0)'), findsWidgets);
+    // Changing the panel facing re-reads the same file (no new download).
+    final southNoon = state.plan!.tomorrow.expectedKWh;
+    await tester.runAsync(() => state.update((p) =>
+        p.copyWith(panels: [p.panels.first.copyWith(facing: Facing.east)])));
+    expect(state.plan!.tomorrow.expectedKWh, isNot(southNoon));
+    expect(api.calls, 1);
     await disposeApp(tester, state);
   });
 

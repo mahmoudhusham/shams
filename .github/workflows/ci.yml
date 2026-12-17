@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
 
 permissions:
@@ -29,7 +30,7 @@ jobs:
       - run: dart test --reporter expanded
 
   app:
-    name: App (Flutter) — analyze + widget tests + debug APK
+    name: App (Flutter) — analyze + widget tests
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: app } }
     steps:
@@ -41,24 +42,39 @@ jobs:
         run: |
           python scripts/sync_assets.py
           git diff --exit-code -- app/assets
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "17" }
+      - name: SQLite for the sqflite_common_ffi tests
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
       - uses: subosito/flutter-action@v2
         with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable, cache: true }
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - run: flutter build apk --debug --dart-define=SHAMS_API=${{ vars.SHAMS_API }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shams-debug-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
-          retention-days: 14
+
+  scripts:
+    name: Scripts — forecast builder, activation codes, quality report
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: scripts } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: scripts/requirements-dev.txt }
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check . && ruff format --check .
+      - run: pytest -q
 
   backend:
-    name: Backend — ruff + pytest
+    name: Backend — ruff + pytest (Postgres)
     runs-on: ubuntu-latest
     defaults: { run: { working-directory: backend } }
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: shams }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:shams@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -88,9 +104,16 @@ jobs:
             ml/mlflow.db
 
   image:
-    name: Backend Docker image
+    name: Backend Docker image + /health smoke test
     runs-on: ubuntu-latest
     needs: backend
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: shams }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -103,10 +126,100 @@ jobs:
           tags: shams-api:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - name: Smoke test (/health, no outbound calls needed)
+      - name: Smoke test (/health with the database reachable)
         run: |
-          docker run -d --name api -e SHAMS_CALL_BUDGET=0 -p 8000:8000 shams-api:ci
+          docker run -d --name api --network host -e PORT=8000 \
+            -e DATABASE_URL=postgresql://postgres:shams@localhost:5432/postgres shams-api:ci
           for i in $(seq 1 30); do curl -fsS localhost:8000/health && break; sleep 1; done
-          curl -fsS localhost:8000/health | grep '"status":"ok"'
-          test "$(curl -s -o /dev/null -w '%{http_code}' 'localhost:8000/forecast?area=omdurman')" = 503
-          docker logs api
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/health)" = 200
+          docker logs api 2>&1 | tee api.log
+          ! grep -E '([0-9]{1,3}\.){3}[0-9]{1,3}:[0-9]+ - "' api.log  # no access log lines with client IPs
+
+  apks:
+    name: Release APKs (play + direct) — signed, < 30 MB
+    runs-on: ubuntu-latest
+    needs: [engine, app]
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", channel: stable, cache: true }
+      - name: Signing key (secrets, or a throwaway key for CI-only builds)
+        id: sign
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > android/upload.jks
+            printf 'storeFile=../upload.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+              "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+            echo "label=signed" >> "$GITHUB_OUTPUT"
+          else
+            keytool -genkeypair -keystore android/ci-throwaway.jks -alias ci -keyalg RSA -keysize 2048 \
+              -validity 30 -storepass throwaway -keypass throwaway -dname "CN=Shams CI throwaway"
+            printf 'storeFile=../ci-throwaway.jks\nstorePassword=throwaway\nkeyAlias=ci\nkeyPassword=throwaway\n' \
+              > android/key.properties
+            echo "label=unsigned-for-release" >> "$GITHUB_OUTPUT"
+          fi
+      - run: flutter pub get
+      - name: Build play (family app only)
+        run: >
+          flutter build apk --release --flavor play -t lib/main_play.dart --split-per-abi
+          --obfuscate --split-debug-info=build/symbols/play
+          --dart-define=SHAMS_FORECAST_BASE=${{ vars.SHAMS_FORECAST_BASE || 'https://mahmoudhusham.github.io/shams' }}
+          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api.onrender.com' }}
+      - name: Build direct (family app + installer mode)
+        run: >
+          flutter build apk --release --flavor direct -t lib/main_direct.dart --split-per-abi
+          --obfuscate --split-debug-info=build/symbols/direct
+          --dart-define=SHAMS_FORECAST_BASE=${{ vars.SHAMS_FORECAST_BASE || 'https://mahmoudhusham.github.io/shams' }}
+          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api.onrender.com' }}
+          --dart-define=SHAMS_INSTALLER_PUBKEY=${{ vars.SHAMS_INSTALLER_PUBKEY }}
+          "--dart-define=SHAMS_PAY_PRICES=${{ vars.SHAMS_PAY_PRICES }}"
+          "--dart-define=SHAMS_PAY_METHODS=${{ vars.SHAMS_PAY_METHODS }}"
+          "--dart-define=SHAMS_PAY_WHATSAPP=${{ vars.SHAMS_PAY_WHATSAPP }}"
+      - name: Size check (each APK < 30 MB) and rename
+        run: |
+          mkdir -p dist
+          for f in build/app/outputs/flutter-apk/app-*-release.apk; do
+            size=$(stat -c %s "$f"); echo "$f: $((size / 1024 / 1024)) MB"
+            test "$size" -lt $((30 * 1024 * 1024)) || { echo "::error::$f is over 30 MB"; exit 1; }
+            name=$(basename "$f" .apk | sed 's/^app-//')
+            cp "$f" "dist/shams-${name}-${{ steps.sign.outputs.label }}.apk"
+          done
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shams-apks-${{ steps.sign.outputs.label }}
+          path: app/dist/*.apk
+          retention-days: 30
+      - name: Remove signing material
+        if: always()
+        run: rm -f android/key.properties android/upload.jks android/ci-throwaway.jks
+
+  release:
+    name: GitHub Release (tags v*, real signing key only)
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    needs: [apks, backend, scripts]
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { pattern: shams-apks-*, path: dist, merge-multiple: true }
+      - name: Refuse throwaway-signed APKs
+        run: |
+          if ls dist/*unsigned-for-release*.apk >/dev/null 2>&1; then
+            echo "::error::Set the ANDROID_KEYSTORE_* secrets before tagging a release."; exit 1
+          fi
+      - name: Create release
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/*.apk --repo "${GITHUB_REPOSITORY}" \
+            --title "Shams ${GITHUB_REF_NAME}" \
+            --notes "Install: download the arm64-v8a APK (most phones; armeabi-v7a for older ones). 'play' = family app; 'direct' = family app + installer mode."

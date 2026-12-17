@@ -9,8 +9,7 @@ import '../state/scope.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'improve.dart';
-
-enum LoadSource { inverter, meter, labels }
+import 'share_dialog.dart';
 
 /// One-night battery test: checklist → one "start" tap → optional readings →
 /// alarm / target / "about what time did it switch off?" → shareable result.
@@ -27,6 +26,9 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
   bool remind = true;
   BatteryTestResult? result;
   double? _reading;
+  double? _cutoffV;
+  bool _cutoffNoShow = false;
+  BatteryTestSession? _finished;
   Timer? _tick;
 
   @override
@@ -50,7 +52,9 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
     final session = app.batteryTest;
     return Scaffold(
       appBar: AppBar(title: Text(s.t('test.title'))),
-      body: result != null
+      body: app.installerMode
+          ? Body(children: [Text(s.t('test.installerOnly'), style: context.tt.bodyLarge)])
+          : result != null
           ? _result(context, result!)
           : session == null
               ? _setup(context)
@@ -149,7 +153,8 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
                   labelWh: sys.bankWh,
                   chemistry: sys.chemistry,
                   readings: [LoadReading(now, loadW!)],
-                  lowAccuracy: source == LoadSource.labels,
+                  loadSource: source,
+                  bankV: sys.bankV,
                   remindAt: remind && expected != null ? now.add(Duration(minutes: (expected * 60).round())) : null,
                 ));
               },
@@ -260,6 +265,7 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
     final delivered = deliveredBatteryWh(t.readings, end, c: app.settings.constants);
     final hours = end.difference(t.start).inSeconds / 3600;
     setState(() {
+      _finished = t;
       result = evaluateBatteryTest(
         labelWh: t.labelWh,
         chemistry: t.chemistry,
@@ -279,7 +285,27 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
     final c = context.c;
     final app = context.app;
     final outcomeKey = 'test.out.${r.outcome.name}';
+    final t = _finished ?? app.batteryTest;
+    final timing = testTiming(app.profile!, t?.start ?? app.now(), table: app.data.chemistry);
+    final cutoff = cutoffCheck(
+        switchOffV: _cutoffNoShow ? null : _cutoffV,
+        bankV: t?.bankV ?? _sys(context).bankV,
+        chemistry: t?.chemistry ?? _sys(context).chemistry,
+        table: app.data.chemistry);
+    final cutoffStatus = switch (cutoff.verdict) {
+      CutoffVerdict.normal => CheckStatus.ok,
+      CutoffVerdict.notChecked => CheckStatus.notChecked,
+      CutoffVerdict.low => cutoff.deepDischargeWarning ? CheckStatus.stop : CheckStatus.warning,
+      CutoffVerdict.high => CheckStatus.warning,
+    };
     return Body(children: [
+      if (timing.early && r.outcome != BatteryTestOutcome.inconclusive)
+        WarningTile(
+          status: CheckStatus.note,
+          title: s.t('test.early', {'date': s.date(timing.validFrom!)}),
+          body: s.t('test.earlyBody'),
+          onHow: () => showHow(context, s.t('test.early', {'date': s.date(timing.validFrom!)}), timing.detail),
+        ),
       ResultCard(
         icon: switch (r.outcome) {
           BatteryTestOutcome.consistent => Icons.verified_rounded,
@@ -298,11 +324,34 @@ class _BatteryTestScreenState extends State<BatteryTestScreen> {
         estimate: r.lowAccuracy,
         child: Text(s.t('test.approx'), style: context.tt.bodySmall?.copyWith(color: c.textMuted)),
       ),
+      if (r.outcome != BatteryTestOutcome.inconclusive) ...[
+        SectionTitle(s.t('test.cutoff'), sub: s.t('test.cutoffSub')),
+        if (!_cutoffNoShow)
+          SaneNumberField(
+            field: 'switchOffV',
+            label: s.t('test.cutoffV'),
+            unit: 'V',
+            onChanged: (v) => setState(() => _cutoffV = v),
+          ),
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          value: _cutoffNoShow,
+          onChanged: (v) => setState(() => _cutoffNoShow = v == true),
+          title: Text(s.t('test.cutoffNoShow')),
+        ),
+        WarningTile(
+          status: cutoffStatus,
+          title: s.t('test.cutoff.${cutoff.verdict.name}'),
+          body: cutoff.deepDischargeWarning ? s.t('test.deepDischarge') : '',
+          onHow: () => showHow(context, s.t('test.cutoffV'), cutoff.detail),
+        ),
+      ],
       const SizedBox(height: Sp.l),
       if (r.outcome != BatteryTestOutcome.inconclusive)
         FilledButton(
           onPressed: () async {
-            await app.saveBatteryTestResult(r);
+            await app.saveBatteryTestResult(r, cutoff: cutoff, timing: timing);
+            if (context.mounted) await askToShare(context, app);
             if (context.mounted) Navigator.pop(context);
           },
           child: Text(s.t('test.save')),

@@ -3,6 +3,7 @@ assets. Run after changing anything in data/ or retraining the ML prior.
 
     python scripts/sync_assets.py
 """
+
 from __future__ import annotations
 
 import shutil
@@ -15,8 +16,7 @@ DST = ROOT / "app" / "assets" / "data"
 
 def main() -> None:
     (DST / "climatology").mkdir(parents=True, exist_ok=True)
-    for name in ["areas.csv", "appliances.csv", "chemistry.csv", "aod_normal.csv",
-                 "correction_prior.json"]:
+    for name in ["areas.csv", "appliances.csv", "chemistry.csv", "aod_normal.csv", "correction_prior.json"]:
         f = SRC / name
         if f.exists():
             shutil.copy2(f, DST / name)

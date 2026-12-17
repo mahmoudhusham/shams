@@ -1,0 +1,71 @@
+# Fetches Open-Meteo every 3 h and publishes static forecast files to GitHub
+# Pages (forecast/{area}.json + forecast/index.json, plus privacy.html).
+# Phones download these files; nothing calls Open-Meteo per user.
+#
+# One-time setup: Settings → Pages → Source: "GitHub Actions".
+# Commercial use: add the secret OPENMETEO_API_KEY (customer API) before the
+# first paid installer code or paid report.
+name: Forecast
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write # keep-alive: re-enable this workflow
+
+concurrency:
+  group: forecast
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: scripts/requirements.txt }
+      - run: pip install -r scripts/requirements.txt
+      - name: Fetch Open-Meteo, validate, write site/forecast
+        env:
+          OPENMETEO_API_KEY: ${{ secrets.OPENMETEO_API_KEY }}
+        run: python scripts/build_forecast.py --out site --max-calls 300
+      - name: Static pages
+        run: cp docs/privacy.html docs/index.html site/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  # GitHub disables scheduled workflows in public repos after 60 days with no
+  # repository activity. Re-enabling through the API twice a month resets
+  # that. If it was disabled anyway: Actions → Forecast → "Enable workflow".
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Re-enable this workflow on the 1st and 15th
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          day=$(date -u +%d); hour=$(date -u +%H)
+          if { [ "$day" = "01" ] || [ "$day" = "15" ]; } && [ "$hour" -lt 3 ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/forecast.yml/enable"
+            echo "re-enabled"
+          else
+            echo "not a keep-alive day"
+          fi

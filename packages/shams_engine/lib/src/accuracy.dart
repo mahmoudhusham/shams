@@ -32,7 +32,7 @@ AccuracyReport accuracyReport(SystemProfile p, {required bool hasForecast}) {
     AccuracyItem('acc.batteryType', 8, b.chemistry != Chemistry.unknown, 'batteryDetails'),
     AccuracyItem('acc.batterySize', 10, b.unitAh != null || b.unitKWh != null, 'batteryDetails'),
     AccuracyItem('acc.batteryTest', 12,
-        p.batteryTests.any((t) => !t.ratio.isNaN), 'batteryTest'),
+        p.batteryTests.any((t) => t.counts), 'batteryTest'),
     AccuracyItem('acc.inverterLabel', 9,
         inv.ratedW != null && inv.batteryV != null && inv.maxPvV != null, 'inverterLabel'),
     AccuracyItem('acc.facing', 6,

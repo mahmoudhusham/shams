@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Shams forecast/{area}.json",
+  "type": "object",
+  "required": ["area", "generated_at", "timezone", "tilt", "dust_checked", "hours", "daily", "attribution"],
+  "additionalProperties": false,
+  "properties": {
+    "area": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "generated_at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"},
+    "timezone": {"const": "Africa/Khartoum"},
+    "tilt": {
+      "type": "object",
+      "required": ["south", "east", "west", "flat"],
+      "additionalProperties": {"type": "number", "minimum": 0, "maximum": 90}
+    },
+    "dust_checked": {"type": "boolean"},
+    "attribution": {"const": "Weather data by Open-Meteo.com (CC BY 4.0)"},
+    "hours": {
+      "type": "array",
+      "minItems": 48,
+      "items": {
+        "type": "object",
+        "required": ["time", "gti", "temp", "aod", "dust", "precip", "gust"],
+        "additionalProperties": false,
+        "properties": {
+          "time": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}$"},
+          "gti": {
+            "type": "object",
+            "required": ["south", "east", "west", "flat"],
+            "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1500}
+          },
+          "temp": {"type": ["number", "null"], "minimum": -20, "maximum": 60},
+          "aod": {"type": ["number", "null"], "minimum": 0},
+          "dust": {"type": ["number", "null"], "minimum": 0},
+          "precip": {"type": ["number", "null"], "minimum": 0},
+          "gust": {"type": ["number", "null"], "minimum": 0}
+        }
+      }
+    },
+    "daily": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["date", "sunrise", "sunset"],
+        "additionalProperties": false,
+        "properties": {
+          "date": {"type": "string"},
+          "sunrise": {"type": "string"},
+          "sunset": {"type": "string"}
+        }
+      }
+    }
+  }
+}

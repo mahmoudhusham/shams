@@ -6,6 +6,7 @@ Writes data/aod_normal.csv (area, m1..m12). Weather data by Open-Meteo.com.
 
     python scripts/fetch_aod_normal.py [--start 2023-01-01 --end 2024-12-31]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -26,7 +27,7 @@ API = (
 
 def monthly_means(times: list[str], values: list[float | None]) -> list[float]:
     acc: dict[int, list[float]] = defaultdict(list)
-    for t, v in zip(times, values):
+    for t, v in zip(times, values, strict=False):
         if v is not None:
             acc[int(t[5:7])].append(float(v))
     out = []

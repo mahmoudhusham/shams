@@ -212,3 +212,107 @@ PanelCheckResult noonPanelCheck({
     ]),
   );
 }
+
+// ------------------------------------------------ load source
+
+/// Where the test load watts came from. Label watts are low accuracy and
+/// such tests are never shared.
+enum LoadSource { inverter, meter, labels }
+
+// ------------------------------------------------ when a test counts
+
+class TestTiming {
+  /// The day counter starts here (installer-QR import, else typed install
+  /// date, else the date the battery was first added). Null → unknown
+  /// (treated as old enough).
+  final DateTime? anchor;
+  final DateTime? validFrom;
+  final bool early;
+  final bool fromInstallerImport;
+  final Explained<double> detail;
+  const TestTiming(this.anchor, this.validFrom, this.early,
+      this.fromInstallerImport, this.detail);
+}
+
+/// Earliest valid test: LiFePO4 2 days, lead-acid/gel/AGM 14 days after the
+/// anchor. A system imported from an installer QR counts from the import and
+/// ignores any typed install date.
+TestTiming testTiming(SystemProfile p, DateTime at,
+    {Map<String, ChemistryData>? table}) {
+  final cd = chemistryData(p.battery.chemistry, table);
+  final imported = p.importedAt != null;
+  final anchor = p.importedAt ?? p.battery.installDate ?? p.batteryAddedAt;
+  DateTime? validFrom;
+  var early = false;
+  if (anchor != null) {
+    final d0 = DateTime(anchor.year, anchor.month, anchor.day);
+    validFrom = DateTime(d0.year, d0.month, d0.day + cd.earliestTestDay);
+    early = at.isBefore(validFrom);
+  }
+  return TestTiming(
+    anchor,
+    validFrom,
+    early,
+    imported,
+    Explained(cd.earliestTestDay.toDouble(), 'testTiming', [
+      ExplainLine.input(imported ? 'importedAt' : 'installDate',
+          text: anchor?.toIso8601String().substring(0, 10) ?? '—',
+          estimated: anchor == null),
+      ExplainLine.constant('earliestTestDay',
+          value: cd.earliestTestDay.toDouble(), unit: 'd'),
+      if (validFrom != null)
+        ExplainLine.step('validFrom',
+            text: validFrom.toIso8601String().substring(0, 10)),
+    ]),
+  );
+}
+
+// ------------------------------------------------ cutoff check
+
+enum CutoffVerdict { low, normal, high, notChecked }
+
+class CutoffCheck {
+  final CutoffVerdict verdict;
+  final double? perUnitV;
+
+  /// Lead-acid cut off unusually low: deep discharge damages it (ask a
+  /// technician).
+  final bool deepDischargeWarning;
+  final Explained<double?> detail;
+  const CutoffCheck(
+      this.verdict, this.perUnitV, this.deepDischargeWarning, this.detail);
+}
+
+/// Checks the inverter's switch-off voltage (a measurement, not the
+/// installer's setting). Converted per 12 V block (lead-acid) or per cell
+/// (LiFePO4) using the nominal bank voltage.
+CutoffCheck cutoffCheck(
+    {required double? switchOffV,
+    required double bankV,
+    required Chemistry chemistry,
+    Map<String, ChemistryData>? table}) {
+  final cd = chemistryData(chemistry, table);
+  final blocks12 = (bankV / 12).round().clamp(1, 1000);
+  final units = blocks12 * cd.cutoffUnitsPer12V;
+  final lines = <ExplainLine>[
+    ExplainLine.input('bankV', value: bankV, unit: 'V'),
+    ExplainLine.step('cutoffUnits', value: units.toDouble()),
+    ExplainLine.assume('cutoffLowV', value: cd.cutoffLowV, unit: 'V'),
+    ExplainLine.assume('cutoffHighV', value: cd.cutoffHighV, unit: 'V'),
+  ];
+  if (switchOffV == null || switchOffV <= 0 || bankV <= 0) {
+    return CutoffCheck(CutoffVerdict.notChecked, null, false,
+        Explained(null, 'cutoffCheck', lines));
+  }
+  final per = switchOffV / units;
+  lines.insert(0, ExplainLine.input('switchOffV', value: switchOffV, unit: 'V'));
+  lines.add(ExplainLine.step('perUnitV', value: per, unit: 'V'));
+  final verdict = per < cd.cutoffLowV
+      ? CutoffVerdict.low
+      : per > cd.cutoffHighV
+          ? CutoffVerdict.high
+          : CutoffVerdict.normal;
+  return CutoffCheck(verdict, per,
+      verdict == CutoffVerdict.low && !chemistry.isLithium,
+      Explained(per, 'cutoffCheck', lines));
+}

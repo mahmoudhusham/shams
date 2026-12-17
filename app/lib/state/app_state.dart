@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:shams_engine/shams_engine.dart';
 
 import '../services/services.dart';
 import 'app_data.dart';
+import 'installer_hook.dart';
+
+/// App version sent in the anonymous share (keep equal to pubspec.yaml).
+const kAppVersion = '1.1.0';
 
 enum ThemeChoice { auto, light, dark }
 
@@ -16,6 +21,20 @@ class Settings {
   final bool notifications;
   final bool dailyLogPrompt;
   final EngineConstants constants;
+
+  /// Opt-in anonymous data share (off by default; asked once).
+  final bool shareEnabled;
+  final bool shareAsked;
+
+  /// Random ID created at opt-in, dropped when sharing is turned off.
+  final String? installId;
+
+  /// Set forever once installer mode was activated on this phone: such a
+  /// phone can never share.
+  final bool installerEverActivated;
+
+  /// Installer workspace is showing (direct build only).
+  final bool installerMode;
   const Settings({
     this.lang = 'ar',
     this.theme = ThemeChoice.auto,
@@ -23,6 +42,11 @@ class Settings {
     this.notifications = true,
     this.dailyLogPrompt = true,
     this.constants = EngineConstants.defaults,
+    this.shareEnabled = false,
+    this.shareAsked = false,
+    this.installId,
+    this.installerEverActivated = false,
+    this.installerMode = false,
   });
 
   Settings copyWith({
@@ -32,6 +56,12 @@ class Settings {
     bool? notifications,
     bool? dailyLogPrompt,
     EngineConstants? constants,
+    bool? shareEnabled,
+    bool? shareAsked,
+    String? installId,
+    bool clearInstallId = false,
+    bool? installerEverActivated,
+    bool? installerMode,
   }) =>
       Settings(
         lang: lang ?? this.lang,
@@ -40,6 +70,11 @@ class Settings {
         notifications: notifications ?? this.notifications,
         dailyLogPrompt: dailyLogPrompt ?? this.dailyLogPrompt,
         constants: constants ?? this.constants,
+        shareEnabled: shareEnabled ?? this.shareEnabled,
+        shareAsked: shareAsked ?? this.shareAsked,
+        installId: clearInstallId ? null : (installId ?? this.installId),
+        installerEverActivated: installerEverActivated ?? this.installerEverActivated,
+        installerMode: installerMode ?? this.installerMode,
       );
 
   Map<String, dynamic> toJson() => {
@@ -49,6 +84,11 @@ class Settings {
         'notifications': notifications,
         'dailyLogPrompt': dailyLogPrompt,
         'constants': constants.toJson(),
+        'shareEnabled': shareEnabled,
+        'shareAsked': shareAsked,
+        'installId': installId,
+        'installerEverActivated': installerEverActivated,
+        'installerMode': installerMode,
       };
 
   factory Settings.fromJson(Map<String, dynamic> j) => Settings(
@@ -61,6 +101,11 @@ class Settings {
         constants: j['constants'] == null
             ? EngineConstants.defaults
             : EngineConstants.fromJson(Map<String, dynamic>.from(j['constants'] as Map)),
+        shareEnabled: j['shareEnabled'] == true && j['installerEverActivated'] != true,
+        shareAsked: j['shareAsked'] == true,
+        installId: j['installId'] as String?,
+        installerEverActivated: j['installerEverActivated'] == true,
+        installerMode: j['installerMode'] == true,
       );
 }
 
@@ -70,16 +115,20 @@ class BatteryTestSession {
   final double labelWh;
   final Chemistry chemistry;
   final List<LoadReading> readings;
-  final bool lowAccuracy;
+  final LoadSource loadSource;
+  final double bankV;
   final DateTime? remindAt;
   const BatteryTestSession({
     required this.start,
     required this.labelWh,
     required this.chemistry,
     required this.readings,
-    this.lowAccuracy = false,
+    this.loadSource = LoadSource.inverter,
+    this.bankV = 0,
     this.remindAt,
   });
+
+  bool get lowAccuracy => loadSource == LoadSource.labels;
 
   BatteryTestSession copyWith({List<LoadReading>? readings, DateTime? remindAt}) =>
       BatteryTestSession(
@@ -87,7 +136,8 @@ class BatteryTestSession {
         labelWh: labelWh,
         chemistry: chemistry,
         readings: readings ?? this.readings,
-        lowAccuracy: lowAccuracy,
+        loadSource: loadSource,
+        bankV: bankV,
         remindAt: remindAt ?? this.remindAt,
       );
 
@@ -98,7 +148,8 @@ class BatteryTestSession {
         'readings': [
           for (final r in readings) {'at': r.at.toIso8601String(), 'w': r.watts}
         ],
-        'lowAccuracy': lowAccuracy,
+        'loadSource': loadSource.name,
+        'bankV': bankV,
         'remindAt': remindAt?.toIso8601String(),
       };
 
@@ -111,7 +162,9 @@ class BatteryTestSession {
           for (final r in j['readings'] as List)
             LoadReading(DateTime.parse(r['at'] as String), (r['w'] as num).toDouble())
         ],
-        lowAccuracy: j['lowAccuracy'] == true,
+        loadSource: LoadSource.values.firstWhere((v) => v.name == j['loadSource'],
+            orElse: () => j['lowAccuracy'] == true ? LoadSource.labels : LoadSource.inverter),
+        bankV: (j['bankV'] as num?)?.toDouble() ?? 0,
         remindAt: j['remindAt'] == null ? null : DateTime.parse(j['remindAt'] as String),
       );
 }
@@ -161,7 +214,24 @@ class AppState extends ChangeNotifier {
   Set<DateTime> _notifiedDays = {};
   Timer? _themeTimer;
 
-  AppState(this.services, this.data);
+  /// Installer mode (`direct` build only); null in the family/`play` build.
+  final InstallerModule? installer;
+
+  AppState(this.services, this.data, {this.installer});
+
+  /// Installer mode is on (direct build, activated, switched on).
+  bool get installerMode => installer != null && _settings.installerMode;
+
+  Future<void> setInstallerMode(bool on) async {
+    if (installer == null) return;
+    await updateSettings(_settings.copyWith(
+        installerMode: on, installerEverActivated: on ? true : null, shareEnabled: on ? false : null,
+        clearInstallId: on));
+    if (on) {
+      _shareQueue = [];
+      await services.store.remove('shareQueue');
+    }
+  }
 
   // ------------------------------------------------------------ getters
   Settings get settings => _settings;
@@ -240,6 +310,12 @@ class AppState extends ChangeNotifier {
     if (n != null) {
       _notifiedDays = {for (final d in jsonDecode(n) as List) DateTime.parse(d as String)};
     }
+    final q = await services.store.read('shareQueue');
+    if (q != null) {
+      _shareQueue = [for (final e in jsonDecode(q) as List) Map<String, Object?>.from(e as Map)];
+    }
+    final sa = await services.store.read('shareSentAt');
+    if (sa != null) _shareSentAt = [for (final d in jsonDecode(sa) as List) DateTime.parse(d as String)];
     await _loadCachedForecast();
     _themeTimer?.cancel();
     _themeTimer = Timer.periodic(const Duration(minutes: 5), (_) => notifyListeners());
@@ -274,6 +350,12 @@ class AppState extends ChangeNotifier {
 
   // ------------------------------------------------------------ profiles
   Future<void> saveProfile(SystemProfile p) async {
+    // Battery-test day counter fallback: the date the battery was first added.
+    final b = p.battery;
+    if (p.batteryAddedAt == null &&
+        (b.chemistry != Chemistry.unknown || b.unitAh != null || b.unitKWh != null)) {
+      p = p.copyWith(batteryAddedAt: now());
+    }
     final i = _profiles.indexWhere((e) => e.id == p.id);
     if (i >= 0) {
       // Keep what-if toggles across edits.
@@ -282,6 +364,7 @@ class AppState extends ChangeNotifier {
       _profiles.add(p);
     }
     _activeId = p.id;
+    if (_areaFile != null) _applyAreaFile(); // facing may have changed
     _changed();
     await _saveProfiles();
   }
@@ -297,7 +380,10 @@ class AppState extends ChangeNotifier {
     _activeId = id;
     if (_forecastKey != oldKey) {
       _forecast = null;
+      _areaFile = null;
       await _loadCachedForecast();
+    } else {
+      _applyAreaFile();
     }
     _changed();
     await _saveProfiles();
@@ -383,11 +469,33 @@ class AppState extends ChangeNotifier {
   }
 
   // ------------------------------------------------------------ forecast
+  /// The last downloaded `forecast/{area}.json` (all facings).
+  Map<String, dynamic>? _areaFile;
+
+  Facing get _facing {
+    final p = profile;
+    return p == null || p.panels.isEmpty ? Facing.unknown : p.panels.first.facing;
+  }
+
   String? get _forecastKey {
     final p = profile;
     if (p?.areaId == null) return null;
-    final f = p!.panels.isEmpty ? Facing.unknown : p.panels.first.facing;
-    return 'forecast:${p.areaId}:${f.forecastFacing.name}';
+    return 'forecast:${p!.areaId}';
+  }
+
+  /// Rebuild the forecast for the current facing (facing can change without
+  /// a new download: the file holds every facing).
+  void _applyAreaFile() {
+    final f = _areaFile;
+    if (f == null || f['area'] != profile?.areaId) {
+      _forecast = null;
+      return;
+    }
+    try {
+      _forecast = Forecast.fromAreaFile(f, _facing);
+    } catch (_) {
+      _forecast = null;
+    }
   }
 
   Future<void> _loadCachedForecast() async {
@@ -396,27 +504,30 @@ class AppState extends ChangeNotifier {
     final s = await services.store.read(k);
     if (s != null) {
       try {
-        _forecast = Forecast.fromJson(jsonDecode(s) as Map<String, dynamic>);
-        _forecastCached = true;
+        _areaFile = jsonDecode(s) as Map<String, dynamic>;
+        _applyAreaFile();
+        _forecastCached = _forecast != null;
       } catch (_) {
+        _areaFile = null;
         _forecast = null;
       }
     }
   }
 
-  /// Pull the forecast from the backend (which caches Open-Meteo). Falls
-  /// back to the last cached forecast, then to climatology.
+  /// Download this area's forecast file (published by the forecast
+  /// workflow). Falls back to the last cached file, then to climatology.
   Future<void> refreshForecast() async {
     final p = profile;
     final k = _forecastKey;
     if (p == null || k == null) return;
-    final facing = p.panels.isEmpty ? Facing.unknown : p.panels.first.facing;
     try {
-      final f = await services.api.forecast(p.areaId!, facing);
-      _forecast = f;
+      final file = await services.api.areaFile(p.areaId!);
+      Forecast.fromAreaFile(file, _facing); // validates before caching
+      _areaFile = file;
+      _applyAreaFile();
       _forecastCached = false;
       _online = true;
-      await services.store.write(k, jsonEncode(_forecastToJson(f)));
+      await services.store.write(k, jsonEncode(file));
     } catch (_) {
       _online = false;
       if (_forecast == null) await _loadCachedForecast();
@@ -426,24 +537,14 @@ class AppState extends ChangeNotifier {
     unawaited(planNotifications());
   }
 
-  Map<String, dynamic> _forecastToJson(Forecast f) => {
-        'area': f.areaId,
-        'facing': f.facing.name,
-        'fetched_at': f.fetchedAt.toIso8601String(),
-        'hours': [for (final h in f.hours) h.toJson()],
-        'daily': [
-          for (final e in f.sun.entries)
-            {
-              'date': e.key,
-              'sunrise': _iso(e.key, e.value.sunriseHour),
-              'sunset': _iso(e.key, e.value.sunsetHour),
-            }
-        ],
-      };
-
-  String _iso(String ymd, double h) {
-    final d = DateTime.parse(ymd).add(Duration(minutes: (h * 60).round()));
-    return d.toIso8601String();
+  /// The current hour from the latest forecast file (noon panel check), with
+  /// the file's age. Null when no forecast is available.
+  ({HourWeather hour, Duration age})? currentForecastHour() {
+    _applyAreaFile();
+    final f = _forecast;
+    if (f == null) return null;
+    final h = f.hourAt(now());
+    return h == null ? null : (hour: h, age: f.age(now()));
   }
 
   // ------------------------------------------------------------ actions
@@ -482,9 +583,9 @@ class AppState extends ChangeNotifier {
       await services.notifier.schedule(
           9001, s.remindAt!, _t('test.alarmTitle'), _t('test.alarmBody'), alarm: true);
     }
-    // Optional silent reading reminders every 60 min (max 10).
-    for (var i = 1; i <= 10; i++) {
-      final at = s.start.add(Duration(minutes: 60 * i));
+    // Optional silent reading reminders every 30 min (max 20 = 10 h).
+    for (var i = 1; i <= _maxReadingReminders; i++) {
+      final at = s.start.add(Duration(minutes: 30 * i));
       if (s.remindAt != null && at.isAfter(s.remindAt!)) break;
       await services.notifier.schedule(
           9100 + i, at, _t('test.readingTitle'), _t('test.readingBody'), silent: true);
@@ -504,22 +605,138 @@ class AppState extends ChangeNotifier {
     _test = null;
     await services.store.remove('batteryTest');
     await services.notifier.cancel(9001);
-    for (var i = 1; i <= 10; i++) {
+    for (var i = 1; i <= _maxReadingReminders; i++) {
       await services.notifier.cancel(9100 + i);
     }
     notifyListeners();
   }
 
-  Future<void> saveBatteryTestResult(BatteryTestResult r) async {
+  static const _maxReadingReminders = 20;
+
+  /// Saves a finished test. Early tests are kept but labelled, never replace
+  /// battery_health and are never shared.
+  Future<void> saveBatteryTestResult(BatteryTestResult r,
+      {CutoffCheck? cutoff, TestTiming? timing}) async {
+    final t = _test;
+    final tm = timing ?? testTiming(profile!, t?.start ?? now(), table: data.chemistry);
     final rec = BatteryTestRecord(
-      date: now(),
+      date: t?.start ?? now(),
       ratio: r.ratio,
       outcome: r.outcome.name,
       deliveredWh: r.deliveredWh,
       hours: r.hours,
+      early: tm.early,
+      validFrom: tm.validFrom,
+      cutoff: (cutoff?.verdict ?? CutoffVerdict.notChecked).name,
+      switchOffV: cutoff?.detail.lines
+          .where((l) => l.key == 'switchOffV')
+          .map((l) => l.value)
+          .firstOrNull,
+      loadSource: (t?.loadSource ?? LoadSource.inverter).name,
+      avgLoadW: t == null || r.hours <= 0
+          ? null
+          : r.deliveredWh * settings.constants.inverterEff / r.hours,
+      chemistry: t?.chemistry.name,
+      bankV: t?.bankV,
+      labelWh: t?.labelWh,
     );
     await update((p) => p.copyWith(batteryTests: [...p.batteryTests, rec]));
     await cancelBatteryTest();
+    unawaited(queueForSharing(rec));
+  }
+
+  // ------------------------------------------------------------ data sharing
+  List<Map<String, Object?>> _shareQueue = [];
+  List<DateTime> _shareSentAt = [];
+  bool _flushing = false;
+
+  List<Map<String, Object?>> get shareQueue => List.unmodifiable(_shareQueue);
+
+  /// Asked once, after the first completed battery test; never on a phone
+  /// that has ever activated installer mode.
+  bool get shouldAskToShare =>
+      !_settings.shareAsked &&
+      !_settings.installerEverActivated &&
+      (profile?.batteryTests.isNotEmpty ?? false);
+
+  bool get canShare => !_settings.installerEverActivated;
+
+  /// The payload for a test exactly as it would be sent (install ID shown as
+  /// it will be, or a placeholder before opt-in). Null when the test is not
+  /// sent, with the reason.
+  ({Map<String, Object?>? payload, ShareEligibility why}) sharePreview(BatteryTestRecord t) {
+    final p = profile!;
+    final why = shareEligibility(t, sentAt: _shareSentAt, now: t.date);
+    final area = data.area(p.areaId);
+    if (why != ShareEligibility.ok || area == null) return (payload: null, why: why);
+    final pl = plan;
+    final payload = sharePayload(
+      test: t,
+      profile: p,
+      area: area,
+      installId: _settings.installId ?? '<random ID>',
+      appVersion: kAppVersion,
+      systemKWp: pl?.sys.kWp,
+      sizing: pl?.sizing,
+      safety: pl?.safety ?? const [],
+      sentAt: _shareSentAt,
+    );
+    return (payload: payload, why: why);
+  }
+
+  static String _randomId() {
+    final r = Random.secure();
+    return [for (var i = 0; i < 16; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+  }
+
+  /// Turn sharing on (new random install ID) or off (ID dropped, queue
+  /// cleared). Returns false when not allowed (installer mode was activated).
+  Future<bool> setSharing(bool on) async {
+    if (on && !canShare) return false;
+    await updateSettings(on
+        ? _settings.copyWith(shareEnabled: true, shareAsked: true, installId: _randomId())
+        : _settings.copyWith(shareEnabled: false, shareAsked: true, clearInstallId: true));
+    if (!on) {
+      _shareQueue = [];
+      await services.store.remove('shareQueue');
+    }
+    return true;
+  }
+
+  Future<void> markShareAsked() => updateSettings(_settings.copyWith(shareAsked: true));
+
+  /// Queue a test if sharing is on and the test is valid; then try to send
+  /// in the background. Never awaited by a screen.
+  Future<void> queueForSharing(BatteryTestRecord t) async {
+    if (!_settings.shareEnabled || !canShare || _settings.installId == null) return;
+    final pv = sharePreview(t);
+    if (pv.payload == null) return;
+    _shareQueue = [..._shareQueue, pv.payload!];
+    _shareSentAt = [..._shareSentAt, t.date];
+    await services.store.write('shareQueue', jsonEncode(_shareQueue));
+    await services.store.write(
+        'shareSentAt', jsonEncode([for (final d in _shareSentAt) d.toIso8601String()]));
+    unawaited(flushShareQueue());
+  }
+
+  /// Post queued contributions. The API may be asleep (Render free tier
+  /// takes about a minute to wake): failures keep the queue for next time.
+  Future<void> flushShareQueue() async {
+    if (_flushing || !_settings.shareEnabled || !canShare) return;
+    _flushing = true;
+    try {
+      while (_shareQueue.isNotEmpty && _settings.shareEnabled) {
+        try {
+          await services.contrib.post(_shareQueue.first).timeout(const Duration(seconds: 90));
+        } catch (_) {
+          return; // stays queued; retried on next start / resume / test
+        }
+        _shareQueue = _shareQueue.sublist(1);
+        await services.store.write('shareQueue', jsonEncode(_shareQueue));
+      }
+    } finally {
+      _flushing = false;
+    }
   }
 
   // ------------------------------------------------------------ notifications
@@ -546,6 +763,13 @@ class AppState extends ChangeNotifier {
     if (pl.health.retestDue) {
       candidates.add(NoteCandidate(NoteKind.batteryRetest, _soon(t, 10)));
     }
+    ({String title, String body})? reminder;
+    if (installer != null && _settings.installerEverActivated) {
+      try {
+        reminder = await installer!.dailyReminder(this);
+      } catch (_) {}
+      if (reminder != null) candidates.add(NoteCandidate(NoteKind.installerReminder, _soon(t, 9)));
+    }
     if (_settings.dailyLogPrompt) {
       final sunset = pl.sunset.isAfter(t) ? pl.sunset : pl.sunset.add(const Duration(days: 1));
       candidates.add(NoteCandidate(NoteKind.dailyLog, sunset));
@@ -570,6 +794,7 @@ class AppState extends ChangeNotifier {
         NoteKind.cleanPanels => (_t('note.cleanTitle'), _t('note.cleanBody')),
         NoteKind.batteryRetest => (_t('note.retestTitle'), _t('note.retestBody')),
         NoteKind.dailyLog => (_t('note.logTitle'), _t('note.logBody')),
+        NoteKind.installerReminder => (reminder?.title ?? '', reminder?.body ?? ''),
         _ => ('', ''),
       };
       await services.notifier.schedule(100 + c.kind.index, c.at, title, body);

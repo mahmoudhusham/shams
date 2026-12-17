@@ -1,3 +1,5 @@
-"""Shams backend: caches Open-Meteo forecasts so phones never call it directly."""
+"""Shams API: receives opt-in anonymous battery-test summaries (/contribute).
 
-ATTRIBUTION = "Weather data by Open-Meteo.com (CC BY 4.0)"
+Forecasts are not served here: a GitHub Actions workflow publishes static
+files to GitHub Pages.
+"""

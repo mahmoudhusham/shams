@@ -1,0 +1,16 @@
+# Render blueprint (free web service). After "New → Blueprint", paste the Neon
+# connection string into the DATABASE_URL environment variable.
+# The free service sleeps after 15 min idle; the app queues contributions and
+# retries, so no keep-awake pinger is used.
+services:
+  - type: web
+    name: shams-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL
+        sync: false

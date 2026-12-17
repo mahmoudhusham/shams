@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:shams_engine/shams_engine.dart';
 
+import 'share_dialog.dart';
 import '../l10n/s.dart';
 import '../state/app_state.dart';
 import '../state/scope.dart';
@@ -111,6 +112,19 @@ class SettingsScreen extends StatelessWidget {
           onPressed: () => app.updateSettings(st.copyWith(constants: EngineConstants.defaults)),
           child: Text(s.t('set.resetConstants')),
         ),
+        SectionTitle(s.t('set.share'), sub: s.t('set.shareSub')),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          value: st.shareEnabled,
+          onChanged: app.canShare ? (v) => app.setSharing(v) : null,
+          title: Text(s.t('set.share')),
+          subtitle: Text(!app.canShare
+              ? s.t('set.shareInstaller')
+              : app.shareQueue.isEmpty
+                  ? ''
+                  : s.t('set.shareQueued', {'n': app.shareQueue.length})),
+        ),
+        if (app.canShare) SharePreview(app: app),
         SectionTitle(s.t('set.about')),
         Text(s.t('set.aboutBody'), style: context.tt.bodyMedium),
         const SizedBox(height: Sp.s),

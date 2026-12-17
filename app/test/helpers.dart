@@ -7,6 +7,7 @@ import 'package:shams/app.dart';
 import 'package:shams/services/services.dart';
 import 'package:shams/state/app_data.dart';
 import 'package:shams/state/app_state.dart';
+import 'package:shams/state/installer_hook.dart';
 import 'package:shams_engine/shams_engine.dart';
 
 /// 3 December 2026, 19:00 local — after sunset, so tonight's plan is live.
@@ -19,15 +20,16 @@ class FixedClock implements Clock {
   DateTime now() => t;
 }
 
-/// Backend reachable, but serving a fixed forecast.
+/// Forecast files reachable, serving a fixed area file.
 class FakeApi implements ForecastApi {
-  final Forecast f;
-  FakeApi(this.f);
+  final Map<String, dynamic> file;
+  int calls = 0;
+  FakeApi(this.file);
   @override
-  Future<Forecast> forecast(String areaId, Facing facing) async => f;
-  @override
-  Future<({double gti, double airC, DateTime at})> now(String areaId, Facing facing) async =>
-      (gti: 850.0, airC: 30.0, at: kTestNow);
+  Future<Map<String, dynamic>> areaFile(String areaId) async {
+    calls++;
+    return file;
+  }
 }
 
 AppData? _data;
@@ -51,13 +53,14 @@ MemoryStore englishStore() => MemoryStore()
 
 /// Pumps the whole app (real MaterialApp, real screens) on a phone-sized
 /// surface. Returns the state so tests can inspect it.
-Future<AppState> pumpApp(WidgetTester tester, {MemoryStore? store, ForecastApi? api}) async {
+Future<AppState> pumpApp(WidgetTester tester,
+    {MemoryStore? store, ForecastApi? api, InstallerModule? installer, DateTime? now}) async {
   tester.view.physicalSize = const Size(1080, 2340);
   tester.view.devicePixelRatio = 2.75;
   addTearDown(tester.view.reset);
   final st = store ?? englishStore();
   final data = await tester.runAsync(testData);
-  final state = AppState(fakeServices(st, api: api), data!);
+  final state = AppState(fakeServices(st, api: api, now: now), data!, installer: installer);
   await tester.runAsync(state.load);
   await tester.pumpWidget(ShamsApp(state: state));
   await tester.pumpAndSettle();
@@ -105,18 +108,19 @@ MemoryStore storeWith(SystemProfile p, {String lang = 'en'}) => MemoryStore()
   ..data['profiles'] = jsonEncode([p.toJson()])
   ..data['activeProfile'] = p.id;
 
-/// A plausible 4-day forecast for Omdurman, fetched [age] before kTestNow.
+/// A plausible 4-day `forecast/omdurman.json` (as published by the forecast
+/// workflow), generated [age] before kTestNow.
 Map<String, dynamic> forecastJson({Duration age = const Duration(hours: 3)}) {
   final d0 = DateTime(kTestNow.year, kTestNow.month, kTestNow.day - 1);
   return {
     'area': 'omdurman',
-    'facing': 'south',
-    'fetched_at': kTestNow.subtract(age).toIso8601String(),
+    'generated_at': kTestNow.subtract(age).toUtc().toIso8601String(),
+    'timezone': 'Africa/Khartoum',
     'hours': [
       for (var i = 0; i < 96; i++)
         {
           'time': d0.add(Duration(hours: i)).toIso8601String(),
-          'gti': _gti(i % 24),
+          'gti': {'south': _gti(i % 24), 'east': _gti(i % 24) * 0.85, 'west': _gti(i % 24) * 0.85, 'flat': _gti(i % 24) * 0.95},
           'temp': 24.0 + 8 * _sun(i % 24),
           'aod': 0.4,
           'dust': 40.0,

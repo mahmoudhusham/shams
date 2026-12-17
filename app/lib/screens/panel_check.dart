@@ -19,6 +19,11 @@ class _PanelCheckScreenState extends State<PanelCheckScreen> {
   bool busy = false;
   String? error;
   PanelCheckResult? result;
+  Duration? forecastAge;
+
+  /// The forecast file is refreshed every 3 h; older than this is too old
+  /// for a "right now" comparison.
+  static const maxAge = Duration(hours: 4);
 
   Future<void> _check() async {
     final app = context.appRead;
@@ -29,8 +34,14 @@ class _PanelCheckScreenState extends State<PanelCheckScreen> {
       error = null;
     });
     try {
-      final facing = p.panels.isEmpty ? Facing.unknown : p.panels.first.facing;
-      final now = await app.services.api.now(p.areaId!, facing);
+      await app.refreshForecast();
+      final cur = app.currentForecastHour();
+      if (cur == null) throw StateError('no forecast');
+      forecastAge = cur.age;
+      if (cur.age > maxAge) {
+        setState(() => error = s.t('check.stale', {'ago': s.ago(cur.age)}));
+        return;
+      }
       final pl = app.plan!;
       final cleanedRecently = p.cleanliness?.lastCleaned != null &&
           app.now().difference(p.cleanliness!.lastCleaned!).inDays <= 2;
@@ -38,8 +49,8 @@ class _PanelCheckScreenState extends State<PanelCheckScreen> {
         result = noonPanelCheck(
           sys: pl.sys,
           actualW: actual!,
-          gti: now.gti,
-          airC: now.airC,
+          gti: cur.hour.gti,
+          airC: cur.hour.airC,
           at: app.now(),
           gtiIncludesFacing: true,
           cleanliness: pl.cleanliness.value,
@@ -97,7 +108,9 @@ class _PanelCheckScreenState extends State<PanelCheckScreen> {
             sentence:
                 '${s.t('check.ratio', {'a': s.n(actual!), 'p': s.n(result!.predictedW)})} ${s.t('check.v.${result!.verdict.name}')}',
             how: result!.detail,
-            child: Text(s.t('attribution'), style: context.tt.bodySmall?.copyWith(color: c.textMuted)),
+            child: Text(
+                '${s.t('check.age', {'ago': s.ago(forecastAge ?? Duration.zero)})} · ${s.t('attribution')}',
+                style: context.tt.bodySmall?.copyWith(color: c.textMuted)),
             actions: [
               if (result!.verdict == PanelCheckVerdict.low)
                 TextButton.icon(

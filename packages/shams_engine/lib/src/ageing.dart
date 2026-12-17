@@ -30,6 +30,10 @@ class AgeingModel {
       b.calendarYears ?? base.calendarYears,
       base.tempHalvingC,
       base.dodScaling,
+      earliestTestDay: base.earliestTestDay,
+      cutoffLowV: base.cutoffLowV,
+      cutoffHighV: base.cutoffHighV,
+      cutoffUnitsPer12V: base.cutoffUnitsPer12V,
     ));
   }
 
@@ -102,7 +106,7 @@ HealthEstimate estimateHealth({
   Map<String, ChemistryData>? table,
 }) {
   final model = AgeingModel.forBank(bank, table);
-  final valid = tests.where((t) => !t.ratio.isNaN).toList()
+  final valid = tests.where((t) => t.counts).toList()
     ..sort((a, b) => a.date.compareTo(b.date));
   final last = valid.isEmpty ? null : valid.last;
   final anchorDate = last?.date ?? bank.installDate ?? now;

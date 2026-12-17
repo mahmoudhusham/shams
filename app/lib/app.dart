@@ -57,5 +57,9 @@ class _Root extends StatelessWidget {
   const _Root();
   @override
   Widget build(BuildContext context) =>
-      context.app.onboarded ? const HomeScreen() : const QuickStartScreen();
+      context.app.installerMode
+          ? context.app.installer!.home(context)
+          : context.app.onboarded
+              ? const HomeScreen()
+              : const QuickStartScreen();
 }

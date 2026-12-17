@@ -1,0 +1,31 @@
+{
+  "_comment": "The only fields the opt-in anonymous test summary may contain. Single source of truth: the backend schema, the app's payload builder and privacy.html are all tested against this file.",
+  "required": {
+    "install_id": "random ID created when you turn sharing on; a new one each time you turn it on again",
+    "app_version": "Shams version",
+    "state": "state (e.g. Khartoum)",
+    "city": "city; areas of Khartoum state are sent as Khartoum, Omdurman or Bahri, never finer",
+    "month": "month of the test (1-12)",
+    "year": "year of the test",
+    "chemistry": "battery type",
+    "bank_v": "battery bank voltage",
+    "label_wh": "battery label energy, rounded to 500 Wh",
+    "age_band": "battery age band: <1, 1-2, 2-4 or 4+ years",
+    "location": "where the battery is kept (category)",
+    "capacity_ratio": "measured capacity ÷ label, rounded to 0.05",
+    "outcome": "test result category"
+  },
+  "optional": {
+    "system_kwp": "solar size, rounded to 0.5 kWp",
+    "sizing_status": "whether panels and battery are big enough",
+    "safety_warnings": "which safety warnings appeared (yes/no for each)"
+  },
+  "enums": {
+    "chemistry": ["flooded", "gel", "agm", "lifepo4", "unknown"],
+    "age_band": ["<1", "1-2", "2-4", "4+"],
+    "location": ["coolRoom", "hotRoom", "roofOrShed", "notSure"],
+    "outcome": ["consistent", "wornOrOptimistic", "muchLess"],
+    "sizing_status": ["ok", "panelsShort", "batteryShort", "bothShort", "unknown"],
+    "safety_warnings": ["overVoltage", "overload", "surge", "bankMismatch", "chargeCurrent"]
+  }
+}

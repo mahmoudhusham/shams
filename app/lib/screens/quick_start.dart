@@ -8,6 +8,7 @@ import '../ui/theme.dart';
 import '../ui/widgets.dart';
 import 'device_editor.dart';
 import 'home.dart';
+import 'scan_qr.dart';
 
 const kPanelChips = [300.0, 400.0, 450.0, 550.0, 600.0];
 const kLeadAhChips = [100.0, 150.0, 200.0, 220.0];
@@ -28,7 +29,16 @@ Facing? facingFromHeading(double h) {
 class QuickStartScreen extends StatefulWidget {
   /// When adding another system (e.g. "Shop").
   final String? profileName;
-  const QuickStartScreen({super.key, this.profileName});
+
+  /// Pre-filled from an installer's QR code ("entered by your installer:
+  /// check against the labels"); every field stays editable.
+  final SystemProfile? initial;
+  /// Installer mode: return the system to the caller instead of saving it
+  /// as one of this phone's family systems.
+  final Future<void> Function(SystemProfile)? onDone;
+  const QuickStartScreen({super.key, this.profileName, this.initial, this.onDone});
+
+  bool get fromInstaller => initial?.importedAt != null;
 
   @override
   State<QuickStartScreen> createState() => _QuickStartScreenState();
@@ -68,6 +78,72 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
 
   final Set<String> unknowns = {};
 
+  @override
+  void initState() {
+    super.initState();
+    final p = widget.initial;
+    if (p == null) return;
+    areaId = p.areaId;
+    if (p.panels.isNotEmpty) {
+      final g = p.panels.first;
+      panelCount = g.count;
+      panelW = g.pmaxW;
+      panelUnknown = g.pmaxW == null;
+      panelOther = g.pmaxW != null && !kPanelChips.contains(g.pmaxW);
+      facing = g.facing;
+      shade = g.shade;
+    }
+    final b = p.battery;
+    chem = b.chemistry == Chemistry.unknown ? null : b.chemistry;
+    chemPicked = true;
+    final lithium = b.chemistry == Chemistry.lifepo4;
+    size = lithium ? b.unitKWh : b.unitAh;
+    sizeUnknown = size == null;
+    sizeOther = size != null && !(lithium ? kLithiumKWhChips : kLeadAhChips).contains(size);
+    batteryCount = b.unitCount;
+    weightKg = b.weightKgPerUnit;
+    installYear = b.installDate?.year;
+    installMonth = b.installDate?.month;
+    if (b.locationAnswered) location = b.location;
+    moreBattery = weightKg != null || installYear != null || location != null;
+    devices = [...p.devices];
+    unknowns.addAll(p.unknowns);
+  }
+
+  /// Keeps everything the installer entered that Quick Start does not ask
+  /// (strings, Voc, inverter, grid, battery connection …).
+  SystemProfile _mergeInitial(SystemProfile p) {
+    final i = widget.initial!;
+    Map<String, dynamic> pick(Map<String, dynamic> from, List<String> keys) => {for (final k in keys) k: from[k]};
+    final panels = [
+      if (p.panels.isNotEmpty)
+        PanelGroup.fromJson({
+          if (i.panels.isNotEmpty) ...i.panels.first.toJson(),
+          ...pick(p.panels.first.toJson(), ['count', 'pmaxW', 'facing', 'shade']),
+        }),
+      ...i.panels.skip(1),
+    ];
+    final bj = p.battery.toJson();
+    final battery = BatteryBank.fromJson({
+      ...i.battery.toJson(),
+      ...pick(bj, ['chemistry', 'unitAh', 'unitKWh', 'unitCount', 'weightKgPerUnit', 'installDate', 'location', 'locationAnswered']),
+      // Quick Start assumes 12 V blocks; keep the installer's unit voltage.
+      'unitV': i.battery.unitV ?? bj['unitV'],
+    });
+    return SystemProfile(
+      id: p.id,
+      name: p.name,
+      areaId: p.areaId,
+      panels: panels,
+      battery: battery,
+      inverter: i.inverter,
+      devices: p.devices,
+      grid: i.grid,
+      unknowns: p.unknowns,
+      importedAt: i.importedAt,
+    );
+  }
+
   void next() => setState(() => step++);
   void back() => step == 0 ? Navigator.maybePop(context) : setState(() => step--);
 
@@ -75,7 +151,7 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
     final app = context.appRead;
     final lithium = chem == Chemistry.lifepo4;
     final installDate = installYear == null ? null : DateTime(installYear!, installMonth ?? 6, 1);
-    final p = SystemProfile(
+    var p = SystemProfile(
       id: app.newProfileId(),
       name: widget.profileName ?? S.of(context).t('profile.home'),
       areaId: areaId ?? app.data.areas.first.id,
@@ -99,6 +175,12 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
         if (areaId == null) 'area',
       },
     );
+    if (widget.initial != null) p = _mergeInitial(p);
+    if (widget.onDone != null) {
+      await widget.onDone!(p);
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
     await app.saveProfile(p);
     if (!mounted) return;
     app.refreshForecast();
@@ -157,7 +239,16 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
           ),
         ),
       ),
-      body: AnimatedSwitcher(duration: Motion.base, child: KeyedSubtree(key: ValueKey(step), child: body)),
+      body: Column(children: [
+        if (widget.fromInstaller)
+          MaterialBanner(
+            key: const Key('fromInstaller'),
+            leading: Icon(Icons.qr_code_2_rounded, color: c.sun),
+            content: Text(s.t('qr.fromInstaller')),
+            actions: const [SizedBox.shrink()],
+          ),
+        Expanded(child: AnimatedSwitcher(duration: Motion.base, child: KeyedSubtree(key: ValueKey(step), child: body))),
+      ]),
       bottomNavigationBar: step == 0
           ? null
           : BottomBar(children: [
@@ -181,6 +272,10 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
           Text(s.t('qs.welcome'), style: context.tt.headlineSmall),
           const SizedBox(height: Sp.xs),
           Text(s.t('qs.areaSub'), style: context.tt.bodyMedium?.copyWith(color: c.textMuted)),
+          if (widget.initial == null && widget.onDone == null) ...[
+            const SizedBox(height: Sp.s),
+            ImportQrButton(profileName: widget.profileName),
+          ],
           const SizedBox(height: Sp.m),
           TextField(
             decoration: InputDecoration(
@@ -269,6 +364,7 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
             field: 'panelW',
             label: s.t('qs.panelWatts'),
             unit: 'W',
+            initial: panelW,
             onChanged: (v) => setState(() => panelW = v),
           ),
         ),
@@ -405,6 +501,7 @@ class _QuickStartScreenState extends State<QuickStartScreen> {
             field: lithium ? 'batteryKWh' : 'batteryAh',
             label: s.t(lithium ? 'qs.batteryKWhField' : 'qs.batteryAhField'),
             unit: unit,
+            initial: size,
             onChanged: (v) => setState(() => size = v),
           ),
         ),

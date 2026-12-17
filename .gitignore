@@ -21,3 +21,12 @@ ml/mlruns/
 ml/mlartifacts/
 # scratch
 .test_out.txt
+# Secrets: never commit (Android upload key, activation private key, env)
+app/android/key.properties
+*.jks
+*.keystore
+*.pem
+.env
+.env.*
+# Forecast workflow output (published to GitHub Pages, not committed)
+site/

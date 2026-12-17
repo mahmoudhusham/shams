@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shams privacy policy</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; font-size: 1rem; line-height: 1.6; color: #f3eee3; background: #0e1422; }
+  h1 { font-size: 2.25rem; line-height: 1.2; color: #f5b544; margin-bottom: .5rem; }
+  h2 { font-size: 1.5rem; line-height: 1.3; color: #f3eee3; margin-top: 2.5rem; }
+  h3 { font-size: 1.125rem; color: #b4bccb; text-transform: uppercase; letter-spacing: .04em; }
+  a { color: #f5b544; }
+  code { background: #1f2a44; color: #f5b544; padding: 0 .3rem; border-radius: 3px; }
+  li { margin-bottom: .6rem; }
+  span[lang=ar] { color: #b4bccb; }
+  [dir=rtl] { display: inline-block; }
+</style>
+</head>
+<body>
+<h1>Shams (شمس) privacy policy</h1>
+<p>Shams has no accounts and does not use GPS. Your systems, battery tests and logs stay on your phone.
+The weather forecast is a public file the app downloads; downloading it sends nothing about you.</p>
+<p dir="rtl" lang="ar">شمس ما فيها حسابات وما بتستعمل GPS. أنظمتك واختبارات البطارية والسجلات بتفضل في تلفونك.</p>
+
+<h2>The only upload: an anonymous battery-test summary (opt-in)</h2>
+<p>Sharing is <strong>off by default</strong>. Shams asks once, after your first battery test, and shows exactly what would be sent.
+You can turn it off at any time in Settings; turning it off deletes the random ID. A phone that has ever used installer mode never shares.
+Only valid tests are sent (not early results, cutoff voltage checked and normal, load read from the inverter screen or a watt meter).</p>
+<p>Each summary contains these fields and nothing else:</p>
+<h3>Always</h3>
+<ul id="required">
+      <li data-field="install_id"><code>install_id</code>: random ID created when you turn sharing on; a new one each time you turn it on again<br><span lang="ar" dir="rtl">رقم عشوائي بيتعمل لمّا تفتح المشاركة؛ رقم جديد كل مرة تفتحها تاني</span></li>
+      <li data-field="app_version"><code>app_version</code>: Shams version<br><span lang="ar" dir="rtl">نسخة شمس</span></li>
+      <li data-field="state"><code>state</code>: state (e.g. Khartoum)<br><span lang="ar" dir="rtl">الولاية (مثلاً الخرطوم)</span></li>
+      <li data-field="city"><code>city</code>: city; areas of Khartoum state are sent as Khartoum, Omdurman or Bahri, never finer<br><span lang="ar" dir="rtl">المدينة؛ مناطق ولاية الخرطوم بتتّرسل الخرطوم أو أم درمان أو بحري بس، ما أدق من كده</span></li>
+      <li data-field="month"><code>month</code>: month of the test (1-12)<br><span lang="ar" dir="rtl">شهر الاختبار (1-12)</span></li>
+      <li data-field="year"><code>year</code>: year of the test<br><span lang="ar" dir="rtl">سنة الاختبار</span></li>
+      <li data-field="chemistry"><code>chemistry</code>: battery type<br><span lang="ar" dir="rtl">نوع البطارية</span></li>
+      <li data-field="bank_v"><code>bank_v</code>: battery bank voltage<br><span lang="ar" dir="rtl">فولت مجموعة البطاريات</span></li>
+      <li data-field="label_wh"><code>label_wh</code>: battery label energy, rounded to 500 Wh<br><span lang="ar" dir="rtl">طاقة البطارية في الملصق، مقرّبة لأقرب 500 واط ساعة</span></li>
+      <li data-field="age_band"><code>age_band</code>: battery age band: <1, 1-2, 2-4 or 4+ years<br><span lang="ar" dir="rtl">عمر البطارية: أقل من سنة، 1-2، 2-4 أو أكتر من 4 سنين</span></li>
+      <li data-field="location"><code>location</code>: where the battery is kept (category)<br><span lang="ar" dir="rtl">البطارية محفوظة وين (نوع المكان)</span></li>
+      <li data-field="capacity_ratio"><code>capacity_ratio</code>: measured capacity ÷ label, rounded to 0.05<br><span lang="ar" dir="rtl">السعة المقاسة ÷ الملصق، مقرّبة لأقرب 0.05</span></li>
+      <li data-field="outcome"><code>outcome</code>: test result category<br><span lang="ar" dir="rtl">نوع نتيجة الاختبار</span></li>
+</ul>
+<h3>Optional</h3>
+<ul id="optional">
+      <li data-field="system_kwp"><code>system_kwp</code>: solar size, rounded to 0.5 kWp<br><span lang="ar" dir="rtl">حجم الطاقة الشمسية، مقرّب لأقرب 0.5 كيلوواط</span></li>
+      <li data-field="sizing_status"><code>sizing_status</code>: whether panels and battery are big enough<br><span lang="ar" dir="rtl">الألواح والبطارية كفاية ولا لا</span></li>
+      <li data-field="safety_warnings"><code>safety_warnings</code>: which safety warnings appeared (yes/no for each)<br><span lang="ar" dir="rtl">أنهي تحذيرات أمان ظهرت (أيوه/لا لكل واحد)</span></li>
+</ul>
+<p>Never sent: names, phone numbers, battery brands, sellers, installers, GPS or any location finer than a city, exact dates.
+The server does not store IP addresses with summaries and does not log them next to request bodies.</p>
+
+<h2>How the summaries are used</h2>
+<p>Quarterly tables of battery quality per city and battery type (count, median, share of weak batteries), for aid organisations.
+A table cell is shown only with at least 20 tests from at least 10 phones. Maps finer than a city are never made.</p>
+
+<h2>Weather data</h2>
+<p>Weather data by Open-Meteo.com (CC BY 4.0). Monthly climate data: NASA POWER.</p>
+</body>
+</html>

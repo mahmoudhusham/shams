@@ -49,13 +49,19 @@ class Area {
   final String id;
   final String stateAr, stateEn, nameAr, nameEn;
   final double lat, lon;
+
+  /// City name used in the anonymous share: Khartoum-state areas map to
+  /// Khartoum / Omdurman / Bahri, never finer.
+  final String shareCity;
   const Area(this.id, this.stateAr, this.stateEn, this.nameAr, this.nameEn,
-      this.lat, this.lon);
+      this.lat, this.lon, [String? shareCity])
+      : shareCity = shareCity ?? nameEn;
 
   static List<Area> fromCsv(String text) => [
         for (final r in parseCsv(text))
           Area(r['id']!, r['state_ar']!, r['state_en']!, r['name_ar']!,
-              r['name_en']!, double.parse(r['lat']!), double.parse(r['lon']!))
+              r['name_en']!, double.parse(r['lat']!), double.parse(r['lon']!),
+              (r['share_city'] ?? '').isEmpty ? null : r['share_city'])
       ];
 
   /// Search in Arabic or English names, ignoring case, hamza/taa marbuta
@@ -185,7 +191,8 @@ class HourWeather {
       };
 }
 
-/// Forecast as served by the Shams backend (`/forecast?area=&facing=`).
+/// Hourly forecast for one area and facing (built from the published
+/// `forecast/{area}.json`).
 class Forecast {
   final String areaId;
   final Facing facing;
@@ -213,6 +220,49 @@ class Forecast {
       [for (final h in j['hours'] as List) HourWeather.fromJson(Map<String, dynamic>.from(h))],
       sun: sun,
     );
+  }
+
+  /// A published `forecast/{area}.json` (GitHub Pages; all facings in one
+  /// file). [facing] picks the tilted irradiance column; unknown → flat.
+  factory Forecast.fromAreaFile(Map<String, dynamic> j, Facing facing) {
+    final f = facing.forecastFacing;
+    final sun = <String, SunTimes>{};
+    for (final d in (j['daily'] as List? ?? [])) {
+      final sr = DateTime.tryParse(d['sunrise'] as String? ?? '');
+      final ss = DateTime.tryParse(d['sunset'] as String? ?? '');
+      if (sr != null && ss != null) {
+        sun[d['date'] as String] =
+            SunTimes(sr.hour + sr.minute / 60, ss.hour + ss.minute / 60);
+      }
+    }
+    return Forecast(
+      j['area'] as String,
+      f,
+      DateTime.parse(j['generated_at'] as String),
+      [
+        for (final h in j['hours'] as List)
+          HourWeather(
+            time: DateTime.parse(h['time'] as String),
+            gti: ((h['gti'] as Map?)?[f.name] as num?)?.toDouble() ?? 0,
+            airC: (h['temp'] as num?)?.toDouble() ?? 30,
+            aod: (h['aod'] as num?)?.toDouble(),
+            dust: (h['dust'] as num?)?.toDouble(),
+            precipMm: (h['precip'] as num?)?.toDouble(),
+            gustKmh: (h['gust'] as num?)?.toDouble(),
+          )
+      ],
+      sun: sun,
+    );
+  }
+
+  /// The forecast hour containing [t] (for the noon panel check), or null.
+  HourWeather? hourAt(DateTime t) {
+    for (final h in hours) {
+      if (!t.isBefore(h.time) && t.isBefore(h.time.add(const Duration(hours: 1)))) {
+        return h;
+      }
+    }
+    return null;
   }
 
   /// 24 hours starting at local midnight of [date], or null if not covered.
@@ -269,6 +319,19 @@ class ChemistryData {
   /// DoD scaling table: depth (fraction) → cycle-life multiplier relative to
   /// the rated depth.
   final Map<double, double> dodScaling;
+
+  /// Earliest day (counted from install / installer-QR import) on which a
+  /// one-night battery test counts. New lead-acid needs a few cycles first.
+  final int earliestTestDay;
+
+  /// Cutoff-check bands: switch-off voltage per 12 V block (lead-acid) or
+  /// per cell (LiFePO4). Below [cutoffLowV] → set unusually low; above
+  /// [cutoffHighV] → set high.
+  final double cutoffLowV, cutoffHighV;
+
+  /// Units the band applies to per 12 V of nominal bank voltage
+  /// (lead-acid: 1 block; LiFePO4: 4 cells).
+  final int cutoffUnitsPer12V;
   const ChemistryData(
       this.chemistry,
       this.maxWhPerKg,
@@ -280,7 +343,11 @@ class ChemistryData {
       this.cycleDod,
       this.calendarYears,
       this.tempHalvingC,
-      this.dodScaling);
+      this.dodScaling,
+      {this.earliestTestDay = 14,
+      this.cutoffLowV = 10.0,
+      this.cutoffHighV = 11.4,
+      this.cutoffUnitsPer12V = 1});
 
   static Map<String, ChemistryData> fromCsv(String text) {
     final out = <String, ChemistryData>{};
@@ -304,6 +371,10 @@ class ChemistryData {
         double.parse(r['calendar_years']!),
         double.parse(r['temp_halving_c']!),
         scaling,
+        earliestTestDay: int.tryParse(r['earliest_test_day'] ?? '') ?? 14,
+        cutoffLowV: double.tryParse(r['cutoff_low_v'] ?? '') ?? 10.0,
+        cutoffHighV: double.tryParse(r['cutoff_high_v'] ?? '') ?? 11.4,
+        cutoffUnitsPer12V: int.tryParse(r['cutoff_units_per_12v'] ?? '') ?? 1,
       );
     }
     return out;
@@ -336,7 +407,8 @@ final Map<String, ChemistryData> kDefaultChemistry = {
   'agm': ChemistryData('agm', 45, 30, 40, 0.5, 0.7, 500, 0.5, 10, 8,
       {0.3: 1.8, 0.5: 1.0, 0.8: 0.55, 1.0: 0.4}),
   'lifepo4': ChemistryData('lifepo4', 170, 90, 160, 0.8, 0.8, 3500, 0.8, 15,
-      15, {0.5: 1.6, 0.8: 1.0, 1.0: 0.8}),
+      15, {0.5: 1.6, 0.8: 1.0, 1.0: 0.8},
+      earliestTestDay: 2, cutoffLowV: 2.6, cutoffHighV: 3.1, cutoffUnitsPer12V: 4),
   'unknown': ChemistryData('unknown', 45, 30, 40, 0.5, 0.7, 500, 0.5, 10, 8,
       {0.3: 1.8, 0.5: 1.0, 0.8: 0.55, 1.0: 0.4}),
 };

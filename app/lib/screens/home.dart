@@ -551,6 +551,7 @@ class _Warnings extends StatelessWidget {
 class _Tools extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
+    final app = context.app;
     final s = S.of(context);
     final c = context.c;
     Widget tile(IconData i, String title, String sub, Widget Function() page) => Card(
@@ -571,13 +572,18 @@ class _Tools extends StatelessWidget {
       const SizedBox(height: Sp.s),
       tile(Icons.devices_other_rounded, s.t('tools.devices'), s.t('tools.devicesSub'), () => const DevicesScreen()),
       const SizedBox(height: Sp.s),
-      tile(Icons.battery_unknown_rounded, s.t('tools.batteryTest'), s.t('tools.batteryTestSub'), () => const BatteryTestScreen()),
+      if (!app.installerMode)
+        tile(Icons.battery_unknown_rounded, s.t('tools.batteryTest'), s.t('tools.batteryTestSub'), () => const BatteryTestScreen()),
       const SizedBox(height: Sp.s),
       tile(Icons.solar_power_rounded, s.t('tools.panelCheck'), s.t('tools.panelCheckSub'), () => const PanelCheckScreen()),
       const SizedBox(height: Sp.s),
       tile(Icons.request_quote_rounded, s.t('tools.quote'), s.t('tools.quoteSub'), () => const QuoteCheckScreen()),
       const SizedBox(height: Sp.s),
       tile(Icons.edit_calendar_rounded, s.t('tools.log'), s.t('tools.logSub'), () => const DailyLogScreen()),
+      if (app.installer != null) ...[
+        const SizedBox(height: Sp.s),
+        app.installer!.entryTile(context),
+      ],
     ]);
   }
 }

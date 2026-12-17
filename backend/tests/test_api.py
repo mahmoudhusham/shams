@@ -1,156 +1,123 @@
-from __future__ import annotations
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
-from shams_api import ATTRIBUTION
-from shams_api.areas import load_areas, tilt_azimuth
-from shams_api.main import interpolate_now
-from shams_api.refresh import refresh
+from shams_api.config import Settings
+from shams_api.db import Store
+from shams_api.main import create_app
+from shams_api.schema import Contribution, allowlist
+from tests.conftest import DATA, URL, payload
 
-from .conftest import Recorder
+ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_health_reports_cache_and_budget(api):
+def test_health_200_with_database(api):
     r = api.get("/health")
     assert r.status_code == 200
-    j = r.json()
-    assert j["status"] == "ok"
-    assert j["areas"] >= 30
-    assert j["forecasts_cached"] == 0
-    assert j["call_budget"] == 9000
+    assert r.json() == {"status": "ok", "database": True}
 
 
-def test_forecast_before_first_refresh_is_503_so_app_falls_back(api):
-    r = api.get("/forecast", params={"area": "omdurman", "facing": "south"})
+def test_health_503_without_database():
+    from fastapi.testclient import TestClient
+
+    bad = Store("postgresql://nobody:x@127.0.0.1:1/none")
+    app = create_app(Settings(database_url=URL, data_dir=DATA), bad)
+    r = TestClient(app).get("/health")  # no `with`: lifespan (create tables) does not run
     assert r.status_code == 503
 
 
-def test_unknown_area_and_bad_facing(api):
-    assert api.get("/forecast", params={"area": "atlantis"}).status_code == 404
-    assert api.get("/forecast", params={"area": "omdurman", "facing": "north"}).status_code == 422
+def test_contribute_round_trip_lands_in_postgres(api, store):
+    r = api.post("/contribute", json=payload())
+    assert r.status_code == 201, r.text
+    assert r.json() == {"status": "counted"}
+    row = store.rows()[0]
+    assert (row["city"], row["capacity_ratio"], row["label_wh"]) == ("Omdurman", 0.55, 5000)
+    assert row["safety_warnings"] == {"overVoltage": True, "overload": False}
 
 
-def test_refresh_then_forecast_shape_matches_app(api, settings, store, om, recorder: Recorder):
-    ok, failed = refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    assert (ok, failed) == (4, 0)
-    # 1 air-quality + 4 facings
-    assert len(recorder.calls) == 5
-    r = api.get("/forecast", params={"area": "omdurman", "facing": "south"})
-    assert r.status_code == 200
-    j = r.json()
-    assert j["attribution"] == ATTRIBUTION
-    assert j["area"] == "omdurman" and j["facing"] == "south"
-    assert j["fetched_at"].endswith("Z")
-    assert j["dust_checked"] is True
-    h = j["hours"][12]
-    assert set(h) == {"time", "gti", "temp", "aod", "dust", "precip", "gust"}
-    assert h["aod"] == 0.5 and h["dust"] == 60.0
-    assert set(j["daily"][0]) == {"date", "sunrise", "sunset"}
-    assert r.headers["cache-control"].startswith("public")
-    assert api.get("/health").json()["forecasts_cached"] == 4
+def test_optional_fields_may_be_left_out(api):
+    r = api.post("/contribute", json=payload(system_kwp=None, sizing_status=None, safety_warnings=None))
+    assert r.status_code == 201
 
 
-def test_forecast_request_uses_tilt_latitude_and_azimuth(settings, store, om, recorder):
-    refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    fc = [c for c in recorder.calls if "air-quality" not in c.url.host]
-    by_az = {c.url.params["azimuth"]: c.url.params for c in fc}
-    assert set(by_az) == {"0.0", "-90.0", "90.0"}  # south (and flat), east, west
-    south = next(c.url.params for c in fc if c.url.params["tilt"] != "0.0" and c.url.params["azimuth"] == "0.0")
-    assert south["tilt"] == "16.0"  # Omdurman 15.6° N
-    assert south["timezone"] == "Africa/Khartoum"
-    assert "global_tilted_irradiance" in south["hourly"]
-    assert "wind_gusts_10m" in south["hourly"]
-    air = next(c for c in recorder.calls if "air-quality" in c.url.host)
-    assert air.url.params["hourly"] == "aerosol_optical_depth,dust"
+def test_unknown_field_is_rejected(api, store):
+    for extra in ({"brand": "X"}, {"phone": "0912"}, {"lat": 15.6}, {"seller": "y"}, {"exact_date": "2026-12-01"}):
+        assert api.post("/contribute", json=payload(**extra)).status_code == 422
+    assert store.rows() == []
 
 
-def test_air_quality_down_keeps_forecast_but_marks_dust_unchecked(settings, store, om, recorder):
-    recorder.fail.add("air")
-    ok, _ = refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    assert ok == 4
-    f = store.get_forecast("omdurman", "east")
-    assert f["dust_checked"] is False
-    assert all(h["aod"] is None for h in f["hours"])
+def test_neighbourhood_names_are_rejected(api):
+    assert api.post("/contribute", json=payload(city="Al Thawra")).status_code == 422
+    assert api.post("/contribute", json=payload(city="Omdurman")).status_code == 201
+    assert api.post("/contribute", json=payload(state="Kassala", city="Kassala")).status_code == 201
 
 
-def test_failed_refresh_keeps_last_cache(settings, store, om, recorder):
-    refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    before = store.get_forecast("omdurman", "south")
-    recorder.fail.add("forecast")
-    ok, failed = refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    assert (ok, failed) == (0, 4)
-    assert store.get_forecast("omdurman", "south") == before
+def test_rounding_is_enforced(api):
+    assert api.post("/contribute", json=payload(label_wh=4800)).status_code == 422
+    assert api.post("/contribute", json=payload(capacity_ratio=0.57)).status_code == 422
+    assert api.post("/contribute", json=payload(system_kwp=2.2)).status_code == 422
+    assert api.post("/contribute", json=payload(install_id="not-random")).status_code == 422
 
 
-def test_daily_call_budget_is_never_exceeded(settings, store, recorder):
-    import httpx
-
-    from shams_api.config import Settings
-    from shams_api.openmeteo import OpenMeteo
-
-    tight = Settings(data_dir=settings.data_dir, db_path=settings.db_path, daily_call_budget=7)
-    om = OpenMeteo(tight, store, httpx.Client(transport=httpx.MockTransport(recorder)))
-    refresh(tight, store, om, pause_s=0)
-    assert store.calls_today() == 7
-    assert len(recorder.calls) == 7
+def test_schema_fields_equal_the_allowlist():
+    al = allowlist(DATA)
+    assert set(Contribution.model_fields) == set(al["required"]) | set(al["optional"])
+    required = {k for k, f in Contribution.model_fields.items() if f.is_required()}
+    assert required == set(al["required"])
 
 
-def test_full_refresh_stays_far_below_open_meteo_limit(settings):
-    areas = len(load_areas(settings.data_dir))
-    per_run = areas * 5
-    assert per_run * 8 < 10_000 / 2  # every 3 h, with plenty of headroom
+def test_fourth_test_from_one_id_in_30_days_not_counted(store):
+    p = Contribution.model_validate(payload())
+    t0 = datetime(2026, 12, 1, tzinfo=UTC)
+    got = [store.add(p, t0 + timedelta(days=i)) for i in range(4)]
+    assert got == ["counted", "counted", "counted", "not_counted"]
+    assert store.add(p, t0 + timedelta(days=31)) == "counted"  # the first left the window
 
 
-def test_now_live_then_cached(api, recorder):
-    r = api.get("/now", params={"area": "omdurman", "facing": "south"})
-    assert r.status_code == 200
-    j = r.json()
-    assert j["source"] == "live" and j["gti"] == 870.0 and j["temp"] == 31.5
-    assert j["attribution"] == ATTRIBUTION
-    n = len(recorder.calls)
-    assert api.get("/now", params={"area": "omdurman", "facing": "south"}).json() == j
-    assert len(recorder.calls) == n  # served from the 15-minute cache
+def test_ratio_above_1_15_excluded(store):
+    assert store.add(Contribution.model_validate(payload(capacity_ratio=1.3))) == "excluded"
+    assert store.add(Contribution.model_validate(payload(capacity_ratio=1.15, install_id="1" * 32))) == "counted"
 
 
-def test_now_falls_back_to_forecast(api, settings, store, om, recorder):
-    refresh(settings, store, om, only=["omdurman"], pause_s=0)
-    recorder.fail.add("current")
-    j = api.get("/now", params={"area": "omdurman", "facing": "west"}).json()
-    assert j["source"] == "forecast"
-    assert j["gti"] >= 0 and j["temp"] > 20
+def test_identical_results_from_5_ids_same_city_week_held(store):
+    t = datetime(2026, 12, 7, 10, tzinfo=UTC)  # a Monday
+    got = [
+        store.add(Contribution.model_validate(payload(install_id=f"{i:032x}")), t + timedelta(hours=i))
+        for i in range(5)
+    ]
+    assert got == ["counted"] * 4 + ["held"]
+    assert {r["status"] for r in store.rows()} == {"held"}
+    # Another city the same week is unaffected.
+    other = Contribution.model_validate(payload(install_id="f" * 32, state="Kassala", city="Kassala"))
+    assert store.add(other, t) == "counted"
 
 
-def test_now_with_nothing_is_503(api, recorder):
-    recorder.fail.add("current")
-    assert api.get("/now", params={"area": "omdurman"}).status_code == 503
+def test_no_ip_address_stored_or_logged(api, store, caplog):
+    caplog.set_level(logging.DEBUG)
+    r = api.post("/contribute", json=payload(), headers={"X-Forwarded-For": "203.0.113.7"})
+    assert r.status_code == 201
+    cols = set(store.columns())
+    assert not cols & {"ip", "ip_address", "client", "client_host", "remote_addr", "user_agent", "headers"}
+    row = json.dumps(store.rows(), default=str)
+    assert "203.0.113.7" not in row and "testclient" not in row
+    logs = "\n".join(rec.getMessage() for rec in caplog.records)
+    assert "203.0.113.7" not in logs and "testclient" not in logs
+    assert "0123456789abcdef" not in logs  # bodies are not logged either
 
 
-def test_interpolate_now_midpoint():
-    from datetime import datetime
-
-    f = {
-        "hours": [
-            {"time": "2026-12-03T12:00", "gti": 800, "temp": 30},
-            {"time": "2026-12-03T13:00", "gti": 600, "temp": 32},
-        ]
-    }
-    out = interpolate_now(f, datetime(2026, 12, 3, 12, 30))
-    assert out == {"time": "2026-12-03T12:30:00", "gti": 700.0, "temp": 31.0}
-    assert interpolate_now(f, datetime(2026, 12, 4)) is None
+def test_server_runs_without_access_log_or_proxy_headers():
+    for f in ("backend/Dockerfile", "render.yaml"):
+        text = (ROOT / f).read_text(encoding="utf-8")
+        if "uvicorn" in text:
+            assert "--no-access-log" in text, f
+            assert "--proxy-headers" not in text, f
 
 
-def test_climatology_and_areas(api):
-    c = api.get("/climatology", params={"area": "omdurman"}).json()
-    assert len(c["months"]) == 12
-    assert {"ghi_kwh_m2_day", "t2m_c", "t2m_min_c"} <= set(c["months"][0])
-    ids = {a["id"] for a in api.get("/areas").json()}
-    assert "omdurman" in ids and "khartoum" in ids
+def test_privacy_page_lists_exactly_the_schema_fields():
+    import re
 
-
-def test_flat_and_facing_geometry():
-
-    from shams_api.areas import Area
-
-    a = Area("x", "X", 19.6, 37.2)
-    assert tilt_azimuth(a, "flat") == (0.0, 0.0)
-    assert tilt_azimuth(a, "south") == (20.0, 0.0)
-    assert tilt_azimuth(a, "east") == (20.0, -90.0)
-    assert tilt_azimuth(a, "west") == (20.0, 90.0)
+    html = (ROOT / "docs" / "privacy.html").read_text(encoding="utf-8")
+    listed = re.findall(r'data-field="([a-z_]+)"', html)
+    assert len(listed) == len(set(listed))
+    assert set(listed) == set(Contribution.model_fields)

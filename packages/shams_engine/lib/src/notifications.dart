@@ -1,7 +1,7 @@
 /// Notification policy: at most one per day (storm alert beats others),
 /// quiet hours 22:00–07:00 except the battery-test end prompt the user asked
 /// for.
-enum NoteKind { stormAlert, windAlert, cleanPanels, batteryRetest, dailyLog, batteryTestEnd, batteryTestReading }
+enum NoteKind { stormAlert, windAlert, cleanPanels, batteryRetest, dailyLog, batteryTestEnd, batteryTestReading, installerReminder }
 
 class NoteCandidate {
   final NoteKind kind;
@@ -15,6 +15,7 @@ int priority(NoteKind k) => switch (k) {
       NoteKind.windAlert => 80,
       NoteKind.cleanPanels => 50,
       NoteKind.batteryRetest => 40,
+      NoteKind.installerReminder => 30,
       NoteKind.dailyLog => 20,
       NoteKind.batteryTestReading => 10,
     };

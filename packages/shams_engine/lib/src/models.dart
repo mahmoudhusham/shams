@@ -495,29 +495,79 @@ class GridSupply {
 class BatteryTestRecord {
   final DateTime date;
   final double ratio;
-  final String outcome; // consistent | worn | muchLess | inconclusive
+  final String outcome; // consistent | wornOrOptimistic | muchLess | inconclusive
   final double deliveredWh;
   final double hours;
+
+  /// Taken before the earliest valid day: shown as "early result: test again
+  /// from [validFrom]", never replaces battery_health, never shared.
+  final bool early;
+  final DateTime? validFrom;
+
+  /// Cutoff check: low | normal | high | notChecked.
+  final String cutoff;
+  final double? switchOffV;
+
+  /// Where the load watts came from: inverter | meter | labels.
+  final String loadSource;
+  final double? avgLoadW;
+
+  /// Bank at the time of the test (for the anonymous share).
+  final String? chemistry;
+  final double? bankV;
+  final double? labelWh;
+
   const BatteryTestRecord(
       {required this.date,
       required this.ratio,
       required this.outcome,
       required this.deliveredWh,
-      required this.hours});
+      required this.hours,
+      this.early = false,
+      this.validFrom,
+      this.cutoff = 'notChecked',
+      this.switchOffV,
+      this.loadSource = 'inverter',
+      this.avgLoadW,
+      this.chemistry,
+      this.bankV,
+      this.labelWh});
+
+  /// Counts for this household: a real ratio, not inconclusive, not early.
+  bool get counts => !ratio.isNaN && outcome != 'inconclusive' && !early;
+
   Map<String, dynamic> toJson() => {
         'date': date.toIso8601String(),
-        'ratio': ratio,
+        'ratio': ratio.isNaN ? null : ratio,
         'outcome': outcome,
         'deliveredWh': deliveredWh,
         'hours': hours,
+        'early': early,
+        'validFrom': validFrom?.toIso8601String(),
+        'cutoff': cutoff,
+        'switchOffV': switchOffV,
+        'loadSource': loadSource,
+        'avgLoadW': avgLoadW,
+        'chemistry': chemistry,
+        'bankV': bankV,
+        'labelWh': labelWh,
       };
   factory BatteryTestRecord.fromJson(Map<String, dynamic> j) =>
       BatteryTestRecord(
         date: DateTime.parse(j['date'] as String),
-        ratio: _d(j['ratio'])!,
+        ratio: _d(j['ratio']) ?? double.nan,
         outcome: j['outcome'] as String,
         deliveredWh: _d(j['deliveredWh']) ?? 0,
         hours: _d(j['hours']) ?? 0,
+        early: j['early'] == true,
+        validFrom: _dt(j['validFrom']),
+        cutoff: j['cutoff'] as String? ?? 'notChecked',
+        switchOffV: _d(j['switchOffV']),
+        loadSource: j['loadSource'] as String? ?? 'inverter',
+        avgLoadW: _d(j['avgLoadW']),
+        chemistry: j['chemistry'] as String?,
+        bankV: _d(j['bankV']),
+        labelWh: _d(j['labelWh']),
       );
 }
 
@@ -597,6 +647,14 @@ class SystemProfile {
   /// Fields the user answered with "I don't know".
   final Set<String> unknowns;
 
+  /// Set when the system came from an installer QR code: the battery-test
+  /// day counter starts here and any typed install date is ignored. The
+  /// family database never stores the installer's name or ID.
+  final DateTime? importedAt;
+
+  /// When the battery was first added (fallback day counter).
+  final DateTime? batteryAddedAt;
+
   const SystemProfile({
     required this.id,
     required this.name,
@@ -610,6 +668,8 @@ class SystemProfile {
     this.batteryTests = const [],
     this.dailyLogs = const [],
     this.unknowns = const {},
+    this.importedAt,
+    this.batteryAddedAt,
   });
 
   SystemProfile copyWith({
@@ -624,6 +684,8 @@ class SystemProfile {
     List<BatteryTestRecord>? batteryTests,
     List<DailyLog>? dailyLogs,
     Set<String>? unknowns,
+    DateTime? importedAt,
+    DateTime? batteryAddedAt,
   }) =>
       SystemProfile(
         id: id,
@@ -638,6 +700,8 @@ class SystemProfile {
         batteryTests: batteryTests ?? this.batteryTests,
         dailyLogs: dailyLogs ?? this.dailyLogs,
         unknowns: unknowns ?? this.unknowns,
+        importedAt: importedAt ?? this.importedAt,
+        batteryAddedAt: batteryAddedAt ?? this.batteryAddedAt,
       );
 
   Map<String, dynamic> toJson() => {
@@ -653,6 +717,8 @@ class SystemProfile {
         'batteryTests': batteryTests.map((e) => e.toJson()).toList(),
         'dailyLogs': dailyLogs.map((e) => e.toJson()).toList(),
         'unknowns': unknowns.toList(),
+        'importedAt': importedAt?.toIso8601String(),
+        'batteryAddedAt': batteryAddedAt?.toIso8601String(),
       };
 
   factory SystemProfile.fromJson(Map<String, dynamic> j) => SystemProfile(
@@ -682,5 +748,7 @@ class SystemProfile {
             .map((e) => DailyLog.fromJson(Map<String, dynamic>.from(e)))
             .toList(),
         unknowns: ((j['unknowns'] as List?) ?? []).cast<String>().toSet(),
+        importedAt: _dt(j['importedAt']),
+        batteryAddedAt: _dt(j['batteryAddedAt']),
       );
 }

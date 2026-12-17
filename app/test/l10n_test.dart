@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shams/l10n/strings_ar.dart';
 import 'package:shams/l10n/strings_en.dart';
 import 'package:shams/state/app_state.dart';
-import 'package:shams/screens/battery_test.dart' show LoadSource;
 import 'package:shams_engine/shams_engine.dart';
 
 Iterable<String> dartFiles(String dir) => Directory(dir)

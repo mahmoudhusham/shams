@@ -7,6 +7,7 @@ daily range at 2 m. Public API, no auth. Run once; results are bundled.
 
     python scripts/fetch_power.py [--only omdurman,khartoum] [--force]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -26,9 +27,7 @@ MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", 
 
 
 def fetch(lat: float, lon: float) -> dict:
-    req = urllib.request.Request(
-        API.format(lat=lat, lon=lon), headers={"User-Agent": "shams-data-script/1.0"}
-    )
+    req = urllib.request.Request(API.format(lat=lat, lon=lon), headers={"User-Agent": "shams-data-script/1.0"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return json.load(r)
 

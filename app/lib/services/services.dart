@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-import 'package:shams_engine/shams_engine.dart';
 
 /// Key-value storage (SharedPreferences in the app, in-memory in tests).
 abstract class KeyValueStore {
@@ -9,13 +8,24 @@ abstract class KeyValueStore {
   Future<void> remove(String key);
 }
 
-/// The Shams backend (cached Open-Meteo forecast). Never per-user Open-Meteo
-/// calls from the phone. Throws on network / server error.
+/// Static forecast files published every 3 h by the GitHub Actions workflow
+/// (`forecast/{area}.json` on GitHub Pages, all facings in one file). Never
+/// per-user Open-Meteo calls from the phone. Throws on network error.
 abstract class ForecastApi {
-  Future<Forecast> forecast(String areaId, Facing facing);
+  Future<Map<String, dynamic>> areaFile(String areaId);
+}
 
-  /// Current GTI (W/m²) and air temperature for the noon panel check.
-  Future<({double gti, double airC, DateTime at})> now(String areaId, Facing facing);
+/// The Shams API `/contribute` (opt-in anonymous test summaries). Throws on
+/// any network or server error; the caller keeps the item queued.
+abstract class ContributionApi {
+  Future<void> post(Map<String, Object?> payload);
+}
+
+/// Default: no network (tests and offline). Every post fails → stays queued.
+class NoContributionApi implements ContributionApi {
+  const NoContributionApi();
+  @override
+  Future<void> post(Map<String, Object?> payload) => Future.error(const NetworkUnavailable());
 }
 
 abstract class Speaker {
@@ -27,6 +37,9 @@ abstract class Sharer {
   /// Share a PNG image with a text (WhatsApp picks both up).
   Future<void> shareImage(Uint8List png, String text);
   Future<void> shareText(String text);
+
+  /// Share a file (PDF report, installer backup).
+  Future<void> shareFile(Uint8List bytes, String fileName, String mime, String text);
 }
 
 /// On-device OCR. Returns null when the user cancels.
@@ -66,6 +79,7 @@ class Services {
   final CompassReader compass;
   final Notifier notifier;
   final Clock clock;
+  final ContributionApi contrib;
   const Services({
     required this.store,
     required this.api,
@@ -75,6 +89,7 @@ class Services {
     required this.compass,
     required this.notifier,
     this.clock = const SystemClock(),
+    this.contrib = const NoContributionApi(),
   });
 }
 
@@ -92,10 +107,7 @@ class MemoryStore implements KeyValueStore {
 class OfflineApi implements ForecastApi {
   const OfflineApi();
   @override
-  Future<Forecast> forecast(String areaId, Facing facing) =>
-      Future.error(const NetworkUnavailable());
-  @override
-  Future<({double gti, double airC, DateTime at})> now(String areaId, Facing facing) =>
+  Future<Map<String, dynamic>> areaFile(String areaId) =>
       Future.error(const NetworkUnavailable());
 }
 
@@ -117,6 +129,12 @@ class NoopSharer implements Sharer {
   Future<void> shareImage(Uint8List png, String text) async => shared.add(text);
   @override
   Future<void> shareText(String text) async => shared.add(text);
+  final List<String> files = [];
+  @override
+  Future<void> shareFile(Uint8List bytes, String fileName, String mime, String text) async {
+    files.add(fileName);
+    shared.add(text);
+  }
 }
 
 class NoScanner implements LabelScanner {
