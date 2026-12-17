@@ -61,6 +61,15 @@ android {
         }
     }
 
+    // Compress native libraries inside the APK. Uncompressed (the default
+    // for minSdk 23+) installs a little faster but makes the APK file much
+    // bigger, and Shams is shared phone to phone by Bluetooth/Xender.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     // Release lint ("lintVital") runs plugin sources through Android lint,
     // which has crashed on third-party plugins; tests and analyze run in CI.
     lint {

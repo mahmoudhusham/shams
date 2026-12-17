@@ -184,20 +184,27 @@ jobs:
           "--dart-define=SHAMS_PAY_METHODS=${{ vars.SHAMS_PAY_METHODS }}"
           "--dart-define=SHAMS_PAY_WHATSAPP=${{ vars.SHAMS_PAY_WHATSAPP }}"
       - name: Size check (each APK < 30 MB) and rename
+        id: size
         run: |
           mkdir -p dist
+          over=0
           for f in build/app/outputs/flutter-apk/app-*-release.apk; do
-            size=$(stat -c %s "$f"); echo "$f: $((size / 1024 / 1024)) MB"
-            test "$size" -lt $((30 * 1024 * 1024)) || { echo "::error::$f is over 30 MB"; exit 1; }
+            size=$(stat -c %s "$f"); echo "== $f: $((size / 1024 / 1024)) MB"
+            unzip -lv "$f" | sort -k3 -n -r | head -12 | awk '{print "   ", $3, $8}'
+            test "$size" -lt $((30 * 1024 * 1024)) || { echo "::error::$f is over 30 MB"; over=1; }
             name=$(basename "$f" .apk | sed 's/^app-//')
             cp "$f" "dist/shams-${name}-${{ steps.sign.outputs.label }}.apk"
           done
           ls -la dist
+          echo "over=$over" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: shams-apks-${{ steps.sign.outputs.label }}
           path: app/dist/*.apk
           retention-days: 30
+      - name: Fail if any APK is over 30 MB
+        if: steps.size.outputs.over == '1'
+        run: exit 1
       - name: Remove signing material
         if: always()
         run: rm -f android/key.properties android/upload.jks android/ci-throwaway.jks
