@@ -44,7 +44,7 @@ Future<SqliteStore> openStore() async {
 
 /// Shams API (Render): `--dart-define=SHAMS_API=https://<service>.onrender.com`.
 const _apiDefine = String.fromEnvironment('SHAMS_API');
-const kApiBase = _apiDefine == '' ? 'https://shams-api.onrender.com' : _apiDefine;
+const kApiBase = _apiDefine == '' ? 'https://shams-api-2e8i.onrender.com' : _apiDefine;
 
 class HttpContributionApi implements ContributionApi {
   final String base;

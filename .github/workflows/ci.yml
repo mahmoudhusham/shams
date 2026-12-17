@@ -184,13 +184,13 @@ jobs:
           flutter build apk --release --flavor play -t lib/main_play.dart --split-per-abi
           --obfuscate --split-debug-info=build/symbols/play
           --dart-define=SHAMS_FORECAST_BASE=${{ vars.SHAMS_FORECAST_BASE || 'https://mahmoudhusham.github.io/shams' }}
-          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api.onrender.com' }}
+          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api-2e8i.onrender.com' }}
       - name: Build direct (family app + installer mode)
         run: >
           flutter build apk --release --flavor direct -t lib/main_direct.dart --split-per-abi
           --obfuscate --split-debug-info=build/symbols/direct
           --dart-define=SHAMS_FORECAST_BASE=${{ vars.SHAMS_FORECAST_BASE || 'https://mahmoudhusham.github.io/shams' }}
-          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api.onrender.com' }}
+          --dart-define=SHAMS_API=${{ vars.SHAMS_API || 'https://shams-api-2e8i.onrender.com' }}
           --dart-define=SHAMS_INSTALLER_PUBKEY=${{ vars.SHAMS_INSTALLER_PUBKEY }}
           "--dart-define=SHAMS_PAY_PRICES=${{ vars.SHAMS_PAY_PRICES }}"
           "--dart-define=SHAMS_PAY_METHODS=${{ vars.SHAMS_PAY_METHODS }}"
