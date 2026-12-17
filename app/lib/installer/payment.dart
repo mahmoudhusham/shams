@@ -1,7 +1,7 @@
-/// How an installer pays for a code. Payment happens outside the app (no
-/// in-app billing, so this exists only in the `direct` build): the installer
-/// pays by bank transfer or mobile money, sends the receipt on WhatsApp, and
-/// receives a code made with `scripts/issue_code.py`.
+/// The other way to pay for a code (the main way is card payment, see
+/// card_checkout.dart): the installer pays by Bankak or bank transfer, sends
+/// the receipt on WhatsApp, and receives a code made with
+/// `scripts/issue_code.py`. Direct build only.
 ///
 /// Details are set at build time from GitHub Actions variables, so nothing
 /// personal is hard-coded in the repository:

@@ -76,7 +76,15 @@ Everything below is free. Steps marked **(you)** need your own accounts or keys.
    `keytool -genkeypair -v -keystore shams-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias upload`
    Back the file up; losing it means users cannot update. Add four GitHub Actions secrets: `ANDROID_KEYSTORE_B64` (the `.jks` file in base64), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`upload`), `ANDROID_KEY_PASSWORD`. Without them CI still builds APKs, but signs them with a throwaway key and labels them `unsigned-for-release`. The application ID `sd.shams.shams` is fixed for good.
 5. **Installer activation key (you).** `python scripts/issue_code.py gen-key --out <a folder outside this repo>/installer.pem` prints the public key: set it as the GitHub Actions *variable* `SHAMS_INSTALLER_PUBKEY`. The private key never goes into the repository (the script refuses).
-6. **Getting paid for installer codes (you).** Installer mode is paid outside the app (Google Play would require its own billing, so this exists only in the `direct` APK). The activation screen has *"I don't have a code yet: buy one"*, which shows your prices and payment methods and opens WhatsApp with the installer's report name, ready for them to attach the receipt. Set three GitHub Actions *variables* (parts separated by `|`):
+6. **Getting paid for installer codes (you).** Installer mode exists only in the `direct` APK (Google Play would require its own billing). The activation screen has *"I don't have a code yet: buy one"*.
+
+   **Main way: card payment in the app (Stripe Checkout).** The installer picks a plan, types the name to print on their reports and taps *Pay by card*. Stripe's hosted page takes the card; the API signs a code when Stripe confirms the payment, and the app activates itself. Card details never touch Shams. Set up once:
+   1. Stripe account (needs a business or bank account in a [Stripe-supported country](https://stripe.com/global)). Start in **test mode**.
+   2. Stripe dashboard → Developers → Webhooks → add endpoint `https://shams-api.onrender.com/stripe/webhook`, events `checkout.session.completed` and `checkout.session.async_payment_succeeded`. Copy its signing secret.
+   3. In Render → shams-api → Environment set: `STRIPE_SECRET_KEY` (`sk_test_…`), `STRIPE_WEBHOOK_SECRET` (`whsec_…`), `SHAMS_INSTALLER_PRIVATE_KEY` (the whole text of `installer.pem`), and adjust `SHAMS_PLANS` (amounts in cents: `2500` = 25.00 USD).
+   4. Test with Stripe's test card `4242 4242 4242 4242`. Then switch to `sk_live_…` (and a live webhook secret). **Live payments stay closed until `OPENMETEO_COMMERCIAL_CONFIRMED=yes`** (step 8 first).
+
+   **Other way: Bankak or bank transfer.** Shown under the card option, and on its own when the card service is unreachable. It shows your prices and accounts and opens WhatsApp with the installer's report name, ready for the receipt. Set three GitHub Actions *variables* (parts separated by `|`):
    - `SHAMS_PAY_PRICES`, for example `1 year: 60,000 SDG|6 months: 35,000 SDG`
    - `SHAMS_PAY_METHODS`, for example `Bankak (Bank of Khartoum): account 1234567, name …|Fawry: …`
    - `SHAMS_PAY_WHATSAPP`, for example `+249912345678`

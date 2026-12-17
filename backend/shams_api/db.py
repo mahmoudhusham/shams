@@ -39,6 +39,23 @@ CREATE TABLE IF NOT EXISTS contributions (
 );
 CREATE INDEX IF NOT EXISTS contributions_install ON contributions (install_id, received_at);
 CREATE INDEX IF NOT EXISTS contributions_place ON contributions (state, city, received_at);
+
+-- Installer-code purchases (direct build). No IP, no card data, no family data.
+CREATE TABLE IF NOT EXISTS orders (
+    id              TEXT PRIMARY KEY,
+    token_sha256    TEXT NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL,
+    plan_id         TEXT NOT NULL,
+    plan_days       INTEGER NOT NULL,
+    amount          INTEGER NOT NULL,
+    currency        TEXT NOT NULL,
+    report_name     TEXT NOT NULL,
+    stripe_session  TEXT,
+    livemode        BOOLEAN NOT NULL DEFAULT FALSE,
+    paid_at         TIMESTAMPTZ,
+    code            TEXT,
+    expires         DATE
+);
 """
 
 MAX_PER_ID_30_DAYS = 3
@@ -138,6 +155,34 @@ class Store:
             c.execute(f"UPDATE contributions SET status = 'held' WHERE id IN (SELECT id {same})", args)
             return "held"
         return None
+
+    # ---------------------------------------------------------------- orders
+
+    def create_order(self, o: dict) -> None:
+        with self.connect() as c:
+            c.execute(
+                """INSERT INTO orders (id, token_sha256, created_at, plan_id, plan_days, amount, currency,
+                   report_name, livemode) VALUES (%(id)s, %(token_sha256)s, %(created_at)s, %(plan_id)s,
+                   %(plan_days)s, %(amount)s, %(currency)s, %(report_name)s, %(livemode)s)""",
+                o,
+            )
+
+    def set_session(self, order_id: str, session_id: str) -> None:
+        with self.connect() as c:
+            c.execute("UPDATE orders SET stripe_session = %s WHERE id = %s", (session_id, order_id))
+
+    def order(self, order_id: str) -> dict | None:
+        with self.connect() as c:
+            return c.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
+
+    def mark_paid(self, order_id: str, code: str, expires, now: datetime) -> dict:
+        """Stores the code once; a repeated webhook or poll keeps the first code."""
+        with self.connect() as c, c.transaction():
+            c.execute(
+                "UPDATE orders SET code = %s, expires = %s, paid_at = %s WHERE id = %s AND code IS NULL",
+                (code, expires, now, order_id),
+            )
+            return c.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
 
     def rows(self) -> list[dict]:
         with self.connect() as c:

@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shams · شمس</title>
+<style>
+  :root { color-scheme: dark; }
+  body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 3rem auto; padding: 0 1.25rem; line-height: 1.6; color: #f3eee3; background: #0e1422; }
+  h1 { font-size: 1.75rem; line-height: 1.25; color: #f5b544; margin-bottom: .5rem; }
+  .en { direction: ltr; text-align: left; color: #b4bccb; margin-top: 2rem; }
+  .cancel { display: none; }
+  body.cancelled .done { display: none; }
+  body.cancelled .cancel { display: block; }
+</style>
+</head>
+<body>
+<div class="done">
+  <h1>تم الدفع، شكراً</h1>
+  <p>ارجع لتطبيق شمس. الكود بيجيك براه ووضع الفني بيشتغل خلال دقيقة. لو ما ظهر، اضغط «اتأكد هسع».</p>
+  <div class="en">
+    <h1>Payment received, thank you</h1>
+    <p>Go back to the Shams app. Your code arrives by itself and installer mode switches on within a minute. If it doesn't, tap "Check now".</p>
+  </div>
+</div>
+<div class="cancel">
+  <h1>ما تم الدفع</h1>
+  <p>ما اتخصم منك أي مبلغ. ارجع لشمس وجرّب تاني، أو ادفع ببنكك.</p>
+  <div class="en">
+    <h1>Payment not completed</h1>
+    <p>Nothing was charged. Go back to Shams and try again, or pay by Bankak.</p>
+  </div>
+</div>
+<script>
+  if (new URLSearchParams(location.search).has('cancelled')) document.body.classList.add('cancelled');
+</script>
+</body>
+</html>

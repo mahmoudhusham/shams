@@ -4,7 +4,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shams/installer/activation.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shams/installer/buy_code_screen.dart';
+import 'package:shams/installer/card_checkout.dart';
 import 'package:shams/installer/payment.dart';
 import 'package:shams/installer/installer_module.dart';
 import 'package:shams/installer/installer_screens.dart';
@@ -15,6 +18,7 @@ import 'package:shams/screens/battery_test.dart';
 import 'package:shams/screens/quick_start.dart';
 import 'package:shams/screens/scan_qr.dart';
 import 'package:shams/services/services.dart';
+import 'package:shams/state/app_state.dart';
 import 'package:shams_engine/shams_engine.dart';
 
 import 'helpers.dart';
@@ -222,7 +226,7 @@ void main() {
     ]);
     expect(picked.map((c) => c.kind), [NoteKind.installerReminder]);
   });
-  group('Buying a code (outside the app)', () {
+  group('Buying a code', () {
     const info = PaymentInfo(
         prices: ['1 year: 60,000 SDG', '6 months: 35,000 SDG'],
         methods: ['Bankak: 1234567'],
@@ -237,28 +241,169 @@ void main() {
       expect(const PaymentInfo().configured, isFalse);
     });
 
-    testWidgets('screen: name required, then WhatsApp opens; not set → explains', (tester) async {
-      final state = await pumpApp(tester, store: storeWith(workedProfile()));
+    /// Lets the mocked HTTP calls finish. The "waiting" spinner never stops,
+    /// so this pumps frames rather than settling.
+    Future<void> settle(WidgetTester tester) async {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
+
+    /// A fake Shams API: plans, then an order that is paid after [paidAfter] polls.
+    MockClient api({bool open = true, int paidAfter = 1, String? code, List<http.Request>? log}) {
+      var polls = 0;
+      return MockClient((r) async {
+        log?.add(r);
+        if (r.method == 'GET' && r.url.path == '/buy/plans') {
+          return http.Response(
+              jsonEncode({
+                'open': open,
+                'reason': open ? null : 'not_configured',
+                'plans': open
+                    ? [
+                        {'id': 'y1', 'label': '1 year', 'days': 365, 'amount': 2500, 'currency': 'usd'}
+                      ]
+                    : []
+              }),
+              200);
+        }
+        if (r.method == 'POST' && r.url.path == '/buy') {
+          return http.Response(
+              jsonEncode({'order': 'o1', 'token': 'secret', 'url': 'https://checkout.stripe.com/c/pay/cs_test_1'}),
+              201);
+        }
+        if (r.method == 'GET' && r.url.path == '/buy/o1') {
+          if (r.headers['x-order-token'] != 'secret') return http.Response('{}', 404);
+          polls++;
+          return http.Response(
+              jsonEncode(polls >= paidAfter
+                  ? {'status': 'paid', 'code': code ?? valid, 'expires': '2027-12-31'}
+                  : {'status': 'pending'}),
+              200);
+        }
+        return http.Response('{}', 404);
+      });
+    }
+
+    Future<(AppState, InstallerStore, List<Uri>)> openBuy(WidgetTester tester,
+        {required http.Client client, PaymentInfo info = info, Duration pollEvery = const Duration(hours: 1)}) async {
+      final installer = DirectInstaller(publicKey: pub);
+      final state = await pumpApp(tester, store: storeWith(workedProfile()), installer: installer);
+      final store = installer.storeFor(state);
       final opened = <Uri>[];
       final nav = tester.state<NavigatorState>(find.byType(Navigator).first);
-      nav.push(MaterialPageRoute(builder: (_) => BuyCodeScreen(info: info, open: (u) async {
-            opened.add(u);
-            return true;
-          })));
-      await tester.pumpAndSettle();
-      expect(find.text('Bankak: 1234567'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('sendReceipt')));
+      nav.push(MaterialPageRoute(
+          builder: (_) => BuyCodeScreen(
+                store: store,
+                info: info,
+                checkout: CardCheckout(base: 'https://api.test', client: client),
+                pollEvery: pollEvery,
+                open: (u) async {
+                  opened.add(u);
+                  return true;
+                },
+              )));
+      await settle(tester);
+      return (state, store, opened);
+    }
+
+    testWidgets('card is the main way: pay, code arrives, installer mode switches on', (tester) async {
+      final log = <http.Request>[];
+      final (state, store, opened) = await openBuy(tester, client: api(paidAfter: 2, log: log));
+      expect(find.text('1 year · 25.00 USD'), findsOneWidget);
+      // Bankak is still offered, as the other way.
+      expect(find.text('Other way: Bankak or bank transfer'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('payCard')));
       await tester.pumpAndSettle();
       expect(find.text('Enter the name to print on your reports.'), findsOneWidget);
       expect(opened, isEmpty);
+
       await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
+      await tester.tap(find.byKey(const Key('payCard')));
+      await settle(tester);
+      expect(opened.single.host, 'checkout.stripe.com');
+      expect(find.byKey(const Key('cardWaiting')), findsOneWidget);
+      // Only the plan and the report name go to the API.
+      final buy = log.firstWhere((r) => r.method == 'POST');
+      expect(jsonDecode(buy.body), {'plan': 'y1', 'name': 'Al Noor Solar'});
+      expect(await store.kv.read('installer.pendingOrder'), isNotNull);
+
+      // First poll: still pending; second: paid.
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(find.byKey(const Key('cardCheck')));
+        await settle(tester);
+      }
+      await tester.pumpAndSettle();
+      expect(store.activated, isTrue);
+      expect(store.activation!.name, 'Al Noor Solar');
+      expect(state.installerMode, isTrue);
+      expect(await store.kv.read('installer.pendingOrder'), isNull);
+      expect(state.settings.shareEnabled, isFalse);
+      await disposeApp(tester, state);
+    });
+
+    testWidgets('after paying, the app checks by itself', (tester) async {
+      final (state, store, _) =
+          await openBuy(tester, client: api(paidAfter: 3), pollEvery: const Duration(seconds: 2));
+      await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
+      await tester.tap(find.byKey(const Key('payCard')));
+      for (var i = 0; i < 4 && !store.activated; i++) {
+        await settle(tester);
+        await tester.pump(const Duration(seconds: 2));
+      }
+      await settle(tester);
+      expect(store.activated, isTrue);
+      expect(state.installerMode, isTrue);
+      await tester.pumpAndSettle();
+      await disposeApp(tester, state);
+    });
+
+    testWidgets('an order in progress survives closing the screen', (tester) async {
+      final (state, store, _) = await openBuy(tester, client: api(paidAfter: 99));
+      await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
+      await tester.tap(find.byKey(const Key('payCard')));
+      await settle(tester);
+      final pending = await CardCheckout.loadPending(store.kv, kTestNow);
+      expect(pending!.order, 'o1');
+      // Two days later the order is forgotten (Stripe pages expire after 24 h).
+      expect(await CardCheckout.loadPending(store.kv, kTestNow.add(const Duration(days: 3))), isNull);
+      await disposeApp(tester, state);
+    });
+
+    testWidgets('API asleep or card not open: Bankak and WhatsApp still work', (tester) async {
+      final down = MockClient((_) async => throw const SocketException('offline'));
+      final (state, _, opened) = await openBuy(tester, client: down);
+      expect(find.byKey(const Key('cardUnavailable')), findsOneWidget);
+      expect(find.byKey(const Key('payCard')), findsNothing);
+      expect(find.text('Bankak: 1234567'), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
+      await tester.scrollUntilVisible(find.byKey(const Key('sendReceipt')), 200,
+          scrollable: find.byType(Scrollable).last);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('sendReceipt')));
       await tester.pumpAndSettle();
       expect(opened.single.path, '/249912345678');
+      await disposeApp(tester, state);
+    });
 
-      nav.push(MaterialPageRoute(builder: (_) => BuyCodeScreen(info: const PaymentInfo())));
-      await tester.pumpAndSettle();
+    testWidgets('nothing set up at all → explains', (tester) async {
+      final (state, _, _) = await openBuy(tester, client: api(open: false), info: const PaymentInfo());
+      expect(find.text('Card payment is not open yet. Use the other way below.'), findsOneWidget);
       expect(find.textContaining('Payment details are not set'), findsOneWidget);
+      await disposeApp(tester, state);
+    });
+
+    testWidgets('a code this build cannot check is shown, not lost', (tester) async {
+      final (state, store, _) = await openBuy(tester, client: api(code: changeOne(valid, 30)));
+      await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
+      await tester.tap(find.byKey(const Key('payCard')));
+      await settle(tester);
+      await tester.tap(find.byKey(const Key('cardCheck')));
+      await settle(tester);
+      expect(store.activated, isFalse);
+      expect(find.textContaining('could not check the code'), findsOneWidget);
       await disposeApp(tester, state);
     });
   });

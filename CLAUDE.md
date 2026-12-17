@@ -14,9 +14,9 @@ Build the whole app in one pass. "Done" = every acceptance test at the end passe
 - **App:** Flutter (Android first). On-device storage: SQLite via `sqflite` for profiles, panels, batteries, devices, test results, logs and the last cached forecast. Keep the release APK small (target < 30 MB) so it can be shared phone-to-phone by Bluetooth/Xender.
 - **Calculation engine:** pure Dart package inside the app (see below).
 - **AI on the phone:** Google ML Kit text recognition (on-device, offline) for reading labels.
-- **App builds (Flutter flavors):** `play` = family app only, published on Google Play; `direct` = family app + installer mode, distributed as an APK outside Play. Reason: Google Play requires its own billing for paid in-app features, and installer mode is unlocked by a code paid for outside the app.
+- **App builds (Flutter flavors):** `play` = family app only, published on Google Play; `direct` = family app + installer mode, distributed as an APK outside Play. Reason: Google Play requires its own billing for paid in-app features, and installer mode is unlocked by a paid code (card payment through Stripe inside the `direct` APK, or Bankak).
 - **Forecast pipeline:** a scheduled GitHub Actions workflow fetches Open-Meteo every 3 h and publishes static JSON files to GitHub Pages. Phones download these files; no server is involved.
-- **Backend:** FastAPI in Docker on Render's free web service, only for `/contribute` and `/health`; database = Neon free Postgres. GitHub Actions for CI.
+- **Backend:** FastAPI in Docker on Render's free web service, only for `/contribute`, `/health` and installer-code purchase (`/buy`, `/stripe/webhook`); database = Neon free Postgres. GitHub Actions for CI.
 - **External data:** NASA POWER (climatology), Open-Meteo forecast + Air Quality APIs.
 - **ML pipeline:** Python `ml/` package, MLflow for experiment tracking and model registry.
 - **Installer activation:** Ed25519-signed activation codes, checked offline in the app with an embedded public key; codes issued by `scripts/issue_code.py` with a private key kept outside the repo (never committed).
@@ -182,7 +182,7 @@ The test assumes the inverter's low-battery alarm goes off at about 90% discharg
 
 ## Installer mode (paid)
 For solar installers. Only in the `direct` build (never in the Google Play build). Unlocked by an activation code; everything works offline.
-- **Activation:** payment happens outside the app. `scripts/issue_code.py` signs a code containing a random installer ID, the name to print on that installer's reports, and an expiry date. The app checks the signature offline. A tampered code is rejected. After expiry, installer mode becomes read-only: old records can be viewed and exported, no new reports. (Changing the phone clock can extend a code; accepted risk.)
+- **Activation:** the installer pays by card inside the `direct` app through Stripe Checkout (hosted page; card details never reach Shams): the API signs the code when Stripe confirms payment and the app activates itself. Bankak / bank transfer stays as the alternative, with the receipt sent on WhatsApp and the code made by `scripts/issue_code.py`. Live card payments stay closed until the Open-Meteo commercial plan is confirmed. Either way the code contains a random installer ID, the name to print on that installer's reports, and an expiry date. The app checks the signature offline. A tampered code is rejected. After expiry, installer mode becomes read-only: old records can be viewed and exported, no new reports. (Changing the phone clock can extend a code; accepted risk.)
 - **What it does:**
   - **Quote and sizing report** with the installer's name and logo (logo picked from the gallery), using the same engine and checks as the family app.
   - **Handover report:** system details, label-consistency and weight checks, sizing, every safety check, and the noon panel check if done. Every check appears, including "not checked"; the installer cannot remove sections or edit verdicts. Shareable as image/PDF on WhatsApp. Includes a QR code.

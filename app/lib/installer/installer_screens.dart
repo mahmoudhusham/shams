@@ -53,7 +53,7 @@ class _ActivationScreenState extends State<ActivationScreen> {
           key: const Key('buyCode'),
           icon: const Icon(Icons.shopping_bag_rounded),
           label: Text(s.t('pay.buy')),
-          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BuyCodeScreen())),
+          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => BuyCodeScreen(store: widget.store))),
         ),
       ]),
       bottomNavigationBar: BottomBar(children: [

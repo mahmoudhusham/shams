@@ -57,6 +57,15 @@ The server does not store IP addresses with summaries and does not log them next
 <p>Quarterly tables of battery quality per city and battery type (count, median, share of weak batteries), for aid organisations.
 A table cell is shown only with at least 20 tests from at least 10 phones. Maps finer than a city are never made.</p>
 
+<h2>Buying installer mode (installers only)</h2>
+<p>The family app never pays and never sends anything for payment. Installer mode exists only in the APK published on GitHub, not in the Google Play build.
+An installer who pays by card does so on Stripe's payment page: card details go to Stripe, never to Shams.
+Shams stores only what the activation code needs: the chosen plan and price, the name to print on that installer's reports, the Stripe payment reference, and the code.
+The installer's name is not sent to Stripe. No IP address is stored.
+Installers who pay by Bankak or bank transfer send the receipt on WhatsApp themselves.</p>
+<p dir="rtl" lang="ar">تطبيق الأسرة ما بيدفع وما بيرسل حاجة للدفع. الفني البيدفع بالبطاقة بيدفع في صفحة Stripe؛ بيانات البطاقة بتمشي لـ Stripe بس.
+شمس بتحفظ المدة والسعر والاسم البيتكتب في تقارير الفني ورقم الدفع والكود، وما بتحفظ عنوان IP.</p>
+
 <h2>Weather data</h2>
 <p>Weather data by Open-Meteo.com (CC BY 4.0). Monthly climate data: NASA POWER.</p>
 </body>
