@@ -50,12 +50,15 @@ CREATE TABLE IF NOT EXISTS orders (
     amount          INTEGER NOT NULL,
     currency        TEXT NOT NULL,
     report_name     TEXT NOT NULL,
-    checkout_id     TEXT UNIQUE,
+    checkout_id     TEXT,
     livemode        BOOLEAN NOT NULL DEFAULT FALSE,
     paid_at         TIMESTAMPTZ,
     code            TEXT,
     expires         DATE
 );
+-- Tables created before the switch to Polar lack checkout_id.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS checkout_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS orders_checkout ON orders (checkout_id);
 """
 
 MAX_PER_ID_30_DAYS = 3

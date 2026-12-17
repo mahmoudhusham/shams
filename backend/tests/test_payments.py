@@ -358,3 +358,24 @@ def test_bad_payment_settings_close_payment_but_not_the_api():
     with TestClient(create_app(s, MemoryStore())) as client:
         assert client.get("/buy/plans").json() == {"open": False, "reason": "config_error", "plans": []}
         assert client.post("/buy", json={"plan": "y1", "name": "A"}).status_code == 503
+
+
+def test_orders_table_from_before_polar_is_migrated(store: Store):
+    with store.connect() as c:
+        c.execute("DROP TABLE IF EXISTS orders")
+        c.execute(
+            """CREATE TABLE orders (id TEXT PRIMARY KEY, token_sha256 TEXT NOT NULL, created_at TIMESTAMPTZ NOT NULL,
+               plan_id TEXT NOT NULL, plan_days INTEGER NOT NULL, amount INTEGER NOT NULL, currency TEXT NOT NULL,
+               report_name TEXT NOT NULL, stripe_session TEXT, livemode BOOLEAN NOT NULL DEFAULT FALSE,
+               paid_at TIMESTAMPTZ, code TEXT, expires DATE)"""
+        )
+    store.create_tables()
+    store.create_tables()  # idempotent
+    with store.connect() as c:
+        cols = {
+            r["column_name"]
+            for r in c.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_name = 'orders'"
+            ).fetchall()
+        }
+    assert "checkout_id" in cols
