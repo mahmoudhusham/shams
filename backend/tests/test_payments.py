@@ -344,3 +344,17 @@ def test_standard_webhooks_published_vector():
     key = webhook_keys("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")[0]
     sig = sign_webhook(key, "msg_p5jXN8AQM9LWM0D4loKWxJek", "1614265330", b'{"test": 2432232314}')
     assert sig == "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="
+
+
+def test_bad_payment_settings_close_payment_but_not_the_api():
+    # E.g. plans from before the Polar switch (no product ID): /health and
+    # /contribute must still start.
+    stale = '[{"id":"y1","label":"1 year","days":365,"amount":2500,"currency":"usd"}]'
+    p = Payments(settings(plans_json=stale), provider=FakePolar())
+    assert p.closed_reason() == "config_error"
+    assert Payments(settings(private_key_pem="not a key"), provider=FakePolar()).closed_reason() == "config_error"
+    assert Payments(settings(plans_json="{not json"), provider=FakePolar()).closed_reason() == "config_error"
+    s = Settings(database_url="unused", data_dir=DATA, pay=settings(plans_json=stale))
+    with TestClient(create_app(s, MemoryStore())) as client:
+        assert client.get("/buy/plans").json() == {"open": False, "reason": "config_error", "plans": []}
+        assert client.post("/buy", json={"plan": "y1", "name": "A"}).status_code == 503

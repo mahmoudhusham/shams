@@ -25,6 +25,7 @@ import binascii
 import hashlib
 import hmac
 import json
+import logging
 import secrets
 import time
 from dataclasses import dataclass
@@ -35,6 +36,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .config import PaySettings
+
+log = logging.getLogger("shams.payments")
 
 CODE_PREFIX = "SHI1"
 POLAR_API = {"production": "https://api.polar.sh", "sandbox": "https://sandbox-api.polar.sh"}
@@ -69,7 +72,7 @@ def parse_plans(raw: str) -> list[Plan]:
             product=str(p.get("product", "")),
         )
         if not (1 <= plan.days <= 3660 and plan.amount > 0 and len(plan.currency) == 3 and plan.product):
-            raise ValueError(f"bad plan {p}")
+            raise ValueError(f"bad plan {p}: needs days 1-3660, amount > 0, 3-letter currency, Polar product ID")
         out.append(plan)
     return out
 
@@ -180,8 +183,21 @@ def paid_checkout_id(event: dict) -> str | None:
 class Payments:
     def __init__(self, s: PaySettings, provider: Polar | None = None):
         self.s = s
-        self.plans = parse_plans(s.plans_json)
-        self.key = load_private_key(s.private_key_pem) if s.private_key_pem else None
+        self.plans: list[Plan] = []
+        self.key: Ed25519PrivateKey | None = None
+        # A bad payment setting closes card payment only; /health and
+        # /contribute must keep working.
+        self.config_error: str | None = None
+        try:
+            self.plans = parse_plans(s.plans_json)
+        except (ValueError, KeyError, TypeError) as e:
+            self.config_error = f"SHAMS_PLANS: {e}"
+        try:
+            self.key = load_private_key(s.private_key_pem) if s.private_key_pem else None
+        except (ValueError, TypeError):
+            self.config_error = self.config_error or "SHAMS_INSTALLER_PRIVATE_KEY is not a valid Ed25519 PEM key"
+        if self.config_error:
+            log.error("card payment closed: %s", self.config_error)
         self.provider = provider or (Polar(s.polar_token, s.polar_server) if s.polar_token else None)
 
     @property
@@ -189,6 +205,8 @@ class Payments:
         return self.s.polar_server == "production"
 
     def closed_reason(self) -> str | None:
+        if self.config_error:
+            return "config_error"
         if not (self.provider and self.key and self.plans and self.s.webhook_secret):
             return "not_configured"
         if self.live and not self.s.commercial_confirmed:
