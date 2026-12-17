@@ -124,11 +124,13 @@ class Store:
 
     def _hold_identical(self, c: psycopg.Connection, p: Contribution, t: datetime) -> str | None:
         """5+ different install IDs with an identical result in one city and
-        week → all of them are held for manual review."""
+        week → all of them are held for manual review. REAL columns are
+        compared with ::real parameters (a float8 0.55 never equals a stored
+        float4 0.55)."""
         y, w = _week(t)
         start = datetime.fromisocalendar(y, w, 1).replace(tzinfo=UTC)
         same = """FROM contributions WHERE state = %s AND city = %s AND received_at >= %s AND received_at < %s
-                  AND capacity_ratio = %s AND chemistry = %s AND bank_v = %s AND label_wh = %s
+                  AND capacity_ratio = %s::real AND chemistry = %s AND bank_v = %s::real AND label_wh = %s
                   AND status IN ('counted', 'held')"""
         args = (p.state, p.city, start, start + timedelta(days=7), p.capacity_ratio, p.chemistry, p.bank_v, p.label_wh)
         ids = c.execute(f"SELECT count(DISTINCT install_id) AS n {same}", args).fetchone()["n"]

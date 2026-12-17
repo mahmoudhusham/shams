@@ -61,6 +61,12 @@ android {
         }
     }
 
+    // Release lint ("lintVital") runs plugin sources through Android lint,
+    // which has crashed on third-party plugins; tests and analyze run in CI.
+    lint {
+        checkReleaseBuilds = false
+    }
+
     buildTypes {
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {
