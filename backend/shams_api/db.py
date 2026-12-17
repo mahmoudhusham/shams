@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS contributions (
 CREATE INDEX IF NOT EXISTS contributions_install ON contributions (install_id, received_at);
 CREATE INDEX IF NOT EXISTS contributions_place ON contributions (state, city, received_at);
 
--- Installer-code purchases (direct build). No IP, no card data, no family data.
+-- Installer-code purchases (direct build, paid through Polar). No IP, no card data, no family data.
 CREATE TABLE IF NOT EXISTS orders (
     id              TEXT PRIMARY KEY,
     token_sha256    TEXT NOT NULL,
@@ -50,7 +50,7 @@ CREATE TABLE IF NOT EXISTS orders (
     amount          INTEGER NOT NULL,
     currency        TEXT NOT NULL,
     report_name     TEXT NOT NULL,
-    stripe_session  TEXT,
+    checkout_id     TEXT UNIQUE,
     livemode        BOOLEAN NOT NULL DEFAULT FALSE,
     paid_at         TIMESTAMPTZ,
     code            TEXT,
@@ -169,11 +169,15 @@ class Store:
 
     def set_session(self, order_id: str, session_id: str) -> None:
         with self.connect() as c:
-            c.execute("UPDATE orders SET stripe_session = %s WHERE id = %s", (session_id, order_id))
+            c.execute("UPDATE orders SET checkout_id = %s WHERE id = %s", (session_id, order_id))
 
     def order(self, order_id: str) -> dict | None:
         with self.connect() as c:
             return c.execute("SELECT * FROM orders WHERE id = %s", (order_id,)).fetchone()
+
+    def order_by_checkout(self, checkout_id: str) -> dict | None:
+        with self.connect() as c:
+            return c.execute("SELECT * FROM orders WHERE checkout_id = %s", (checkout_id,)).fetchone()
 
     def mark_paid(self, order_id: str, code: str, expires, now: datetime) -> dict:
         """Stores the code once; a repeated webhook or poll keeps the first code."""

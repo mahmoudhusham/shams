@@ -270,7 +270,7 @@ void main() {
         }
         if (r.method == 'POST' && r.url.path == '/buy') {
           return http.Response(
-              jsonEncode({'order': 'o1', 'token': 'secret', 'url': 'https://checkout.stripe.com/c/pay/cs_test_1'}),
+              jsonEncode({'order': 'o1', 'token': 'secret', 'url': 'https://sandbox.polar.sh/checkout/chk-1'}),
               201);
         }
         if (r.method == 'GET' && r.url.path == '/buy/o1') {
@@ -323,7 +323,7 @@ void main() {
       await tester.enterText(find.byKey(const Key('payName')), 'Al Noor Solar');
       await tester.tap(find.byKey(const Key('payCard')));
       await settle(tester);
-      expect(opened.single.host, 'checkout.stripe.com');
+      expect(opened.single.host, 'sandbox.polar.sh');
       expect(find.byKey(const Key('cardWaiting')), findsOneWidget);
       // Only the plan and the report name go to the API.
       final buy = log.firstWhere((r) => r.method == 'POST');
@@ -367,7 +367,7 @@ void main() {
       await settle(tester);
       final pending = await CardCheckout.loadPending(store.kv, kTestNow);
       expect(pending!.order, 'o1');
-      // Two days later the order is forgotten (Stripe pages expire after 24 h).
+      // Two days later the order is forgotten (checkout pages expire).
       expect(await CardCheckout.loadPending(store.kv, kTestNow.add(const Duration(days: 3))), isNull);
       await disposeApp(tester, state);
     });

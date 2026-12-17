@@ -633,7 +633,7 @@ const Map<String, String> kEn = {
   'pay.noWhatsApp': "WhatsApp could not be opened. Send the receipt to {n}.",
   'pay.notSet': "Payment details are not set in this build. Ask the person who gave you the app.",
   'pay.card.title': "Pay by card",
-  'pay.card.intro': "Pay on a secure card page (Stripe). Your code arrives by itself and installer mode switches on.",
+  'pay.card.intro': "Pay on a secure card page (Polar, works worldwide). Your code arrives by itself and installer mode switches on.",
   'pay.card.pay': "Pay by card",
   'pay.card.connecting': "Connecting… this can take up to a minute.",
   'pay.card.waiting': "Waiting for your payment. Finish on the payment page, then come back here.",

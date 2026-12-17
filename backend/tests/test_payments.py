@@ -1,4 +1,4 @@
-"""Installer-code purchase: Stripe Checkout is mocked; nothing calls Stripe.
+"""Installer-code purchase: Polar is mocked; nothing calls Polar.
 
 Most tests use an in-memory order store, so they run without Postgres; the
 last one checks the orders table on the real database (CI)."""
@@ -6,8 +6,6 @@ last one checks the orders table on the real database (CI)."""
 from __future__ import annotations
 
 import base64
-import hashlib
-import hmac
 import json
 import time
 from datetime import date
@@ -21,7 +19,7 @@ from fastapi.testclient import TestClient
 from shams_api.config import PaySettings, Settings
 from shams_api.db import Store
 from shams_api.main import create_app
-from shams_api.payments import Payments, parse_plans, sign_code, verify_webhook
+from shams_api.payments import Payments, parse_plans, sign_code, sign_webhook, verify_webhook, webhook_keys
 
 from .conftest import DATA, URL
 
@@ -29,11 +27,11 @@ KEY = Ed25519PrivateKey.generate()
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
 PLANS = json.dumps(
     [
-        {"id": "y1", "label": "1 year", "days": 365, "amount": 2500, "currency": "usd"},
-        {"id": "m6", "label": "6 months", "days": 182, "amount": 1500, "currency": "usd"},
+        {"id": "y1", "label": "1 year", "days": 365, "amount": 2500, "currency": "usd", "product": "prod-y1"},
+        {"id": "m6", "label": "6 months", "days": 182, "amount": 1500, "currency": "usd", "product": "prod-m6"},
     ]
 )
-WHSEC = "whsec_test123"
+WHSEC = "whsec_" + base64.b64encode(b"0123456789abcdef0123456789abcdef").decode()
 
 
 def unb64(s: str) -> bytes:
@@ -50,7 +48,8 @@ def check_code(code: str) -> dict:
 
 def settings(**over) -> PaySettings:
     base = {
-        "stripe_key": "sk_test_abc",
+        "polar_token": "polar_oat_test",
+        "polar_server": "sandbox",
         "webhook_secret": WHSEC,
         "private_key_pem": PEM.decode(),
         "plans_json": PLANS,
@@ -60,30 +59,29 @@ def settings(**over) -> PaySettings:
     return PaySettings(**base)
 
 
-class FakeStripe:
+class FakePolar:
     def __init__(self):
-        self.sessions: dict[str, dict] = {}
+        self.checkouts: dict[str, dict] = {}
         self.fail = False
 
-    def create_session(self, order_id, plan, site_url):
+    def create_checkout(self, order_id, plan, site_url):
         if self.fail:
             raise httpx.ConnectError("down")
-        sid = f"cs_test_{len(self.sessions) + 1}"
-        self.sessions[sid] = {
-            "id": sid,
-            "url": f"https://checkout.stripe.com/c/pay/{sid}",
-            "payment_status": "unpaid",
-            "metadata": {"order": order_id},
-            "client_reference_id": order_id,
-            "amount_total": plan.amount,
+        cid = f"chk-{len(self.checkouts) + 1}"
+        self.checkouts[cid] = {
+            "id": cid,
+            "url": f"https://sandbox.polar.sh/checkout/{cid}",
+            "status": "open",
+            "products": [plan.product],
+            "metadata": {"shams_order": order_id},
             "success_url": f"{site_url}/paid.html",
         }
-        return self.sessions[sid]
+        return {"id": cid, "url": self.checkouts[cid]["url"]}
 
-    def get_session(self, sid):
+    def checkout_paid(self, cid):
         if self.fail:
             raise httpx.ConnectError("down")
-        return self.sessions[sid]
+        return self.checkouts[cid]["status"] == "succeeded"
 
 
 class MemoryStore(Store):
@@ -96,10 +94,14 @@ class MemoryStore(Store):
         pass
 
     def create_order(self, o):
-        self.orders[o["id"]] = {**o, "stripe_session": None, "paid_at": None, "code": None, "expires": None}
+        self.orders[o["id"]] = {**o, "checkout_id": None, "paid_at": None, "code": None, "expires": None}
 
     def set_session(self, order_id, session_id):
-        self.orders[order_id]["stripe_session"] = session_id
+        self.orders[order_id]["checkout_id"] = session_id
+
+    def order_by_checkout(self, checkout_id):
+        o = next((o for o in self.orders.values() if o["checkout_id"] == checkout_id), None)
+        return dict(o) if o else None
 
     def order(self, order_id):
         o = self.orders.get(order_id)
@@ -114,23 +116,27 @@ class MemoryStore(Store):
 
 @pytest.fixture
 def shop():
-    stripe = FakeStripe()
+    polar = FakePolar()
     st = MemoryStore()
     s = Settings(database_url="unused", data_dir=DATA, pay=settings())
-    app = create_app(s, st, Payments(s.pay, stripe=stripe))
+    app = create_app(s, st, Payments(s.pay, provider=polar))
     with TestClient(app) as client:
-        yield client, stripe, st
+        yield client, polar, st
 
 
-def signed(event: dict, secret: str = WHSEC, t: int | None = None) -> tuple[bytes, str]:
+def signed(event: dict, secret: str = WHSEC, t: int | None = None, msg_id: str = "msg_1") -> tuple[bytes, dict]:
     body = json.dumps(event).encode()
-    t = t or int(time.time())
-    sig = hmac.new(secret.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
-    return body, f"t={t},v1={sig}"
+    ts = str(t or int(time.time()))
+    key = webhook_keys(secret)[0]
+    sig = sign_webhook(key, msg_id, ts, body)
+    return body, {"webhook-id": msg_id, "webhook-timestamp": ts, "webhook-signature": sig}
 
 
-def completed(session: dict) -> dict:
-    return {"type": "checkout.session.completed", "data": {"object": {**session, "payment_status": "paid"}}}
+def order_paid(checkout_id: str, **data) -> dict:
+    return {
+        "type": "order.paid",
+        "data": {"id": "ord-1", "checkout_id": checkout_id, "status": "paid", "paid": True, **data},
+    }
 
 
 # ------------------------------------------------------------------ units
@@ -143,38 +149,52 @@ def test_code_format_matches_issue_script_and_app():
     assert check_code(sign_code(KEY, "شمس للطاقة", date(2027, 1, 1)))["name"] == "شمس للطاقة"
 
 
-def test_webhook_signature():
-    body, header = signed({"type": "x"})
-    assert verify_webhook(body, header, WHSEC)["type"] == "x"
+def test_webhook_signature_standard_webhooks():
+    body, h = signed({"type": "x"})
+    assert verify_webhook(body, h, WHSEC)["type"] == "x"
     with pytest.raises(ValueError):
-        verify_webhook(body, header, "whsec_other")
+        verify_webhook(body, h, "whsec_" + base64.b64encode(b"another key here").decode())
     with pytest.raises(ValueError):
-        verify_webhook(body + b" ", header, WHSEC)
+        verify_webhook(body + b" ", h, WHSEC)
     old_body, old = signed({"type": "x"}, t=int(time.time()) - 3600)
     with pytest.raises(ValueError):
         verify_webhook(old_body, old, WHSEC)
     with pytest.raises(ValueError):
-        verify_webhook(body, "v1=abc", WHSEC)
+        verify_webhook(body, {"webhook-signature": h["webhook-signature"]}, WHSEC)
+    # Several signatures in one header (key rotation): any match is enough.
+    h2 = {**h, "webhook-signature": "v1,bm9wZQ== " + h["webhook-signature"]}
+    assert verify_webhook(body, h2, WHSEC)["type"] == "x"
+
+
+def test_webhook_secret_from_before_september_2026():
+    # Older Polar endpoints: the key is the UTF-8 bytes of the whole secret string.
+    legacy = "whsec_notbase64!!"
+    body = b'{"type":"x"}'
+    ts = str(int(time.time()))
+    h = {"webhook-id": "m", "webhook-timestamp": ts, "webhook-signature": sign_webhook(legacy.encode(), "m", ts, body)}
+    assert verify_webhook(body, h, legacy)["type"] == "x"
 
 
 def test_plans_parse_and_validate():
     assert [p.id for p in parse_plans(PLANS)] == ["y1", "m6"]
     with pytest.raises(ValueError):
-        parse_plans('[{"id":"x","label":"x","days":0,"amount":100,"currency":"usd"}]')
+        parse_plans('[{"id":"x","label":"x","days":0,"amount":100,"currency":"usd","product":"p"}]')
+    with pytest.raises(ValueError):  # no Polar product
+        parse_plans('[{"id":"x","label":"x","days":30,"amount":100,"currency":"usd"}]')
 
 
-def test_closed_until_configured_and_live_needs_commercial_plan():
+def test_closed_until_configured_and_production_needs_commercial_plan():
     assert Payments(PaySettings()).closed_reason() == "not_configured"
     assert Payments(settings(webhook_secret="")).closed_reason() == "not_configured"
-    assert Payments(settings(), stripe=FakeStripe()).closed_reason() is None
-    live = settings(stripe_key="sk_live_abc")
-    assert Payments(live, stripe=FakeStripe()).closed_reason() == "commercial_plan_pending"
-    live_ok = settings(stripe_key="sk_live_abc", commercial_confirmed=True)
-    assert Payments(live_ok, stripe=FakeStripe()).closed_reason() is None
+    assert Payments(settings(), provider=FakePolar()).closed_reason() is None
+    prod = settings(polar_server="production")
+    assert Payments(prod, provider=FakePolar()).closed_reason() == "commercial_plan_pending"
+    prod_ok = settings(polar_server="production", commercial_confirmed=True)
+    assert Payments(prod_ok, provider=FakePolar()).closed_reason() is None
 
 
 def test_private_key_with_escaped_newlines():
-    p = Payments(settings(private_key_pem=PEM.decode().replace("\n", "\\n")), stripe=FakeStripe())
+    p = Payments(settings(private_key_pem=PEM.decode().replace("\n", "\\n")), provider=FakePolar())
     assert p.key is not None
 
 
@@ -186,6 +206,7 @@ def test_plans_endpoint(shop):
     r = client.get("/buy/plans").json()
     assert r["open"] is True
     assert [p["id"] for p in r["plans"]] == ["y1", "m6"]
+    # The Polar product ID stays on the server.
     assert r["plans"][0] == {"id": "y1", "label": "1 year", "days": 365, "amount": 2500, "currency": "usd"}
 
 
@@ -203,21 +224,22 @@ def store_free_app():
 
 
 def test_buy_then_webhook_delivers_a_valid_code(shop):
-    client, stripe, st = shop
+    client, polar, st = shop
     r = client.post("/buy", json={"plan": "y1", "name": "  Al Noor Solar "})
     assert r.status_code == 201
     b = r.json()
-    assert b["url"].startswith("https://checkout.stripe.com/")
+    assert b["url"].startswith("https://sandbox.polar.sh/checkout/")
     order = st.orders[b["order"]]
-    # Only a hash of the token is stored; the name is not sent to Stripe.
+    # Only a hash of the token is stored; the name is not sent to Polar.
     assert order["token_sha256"] != b["token"] and len(order["token_sha256"]) == 64
-    assert "Al Noor" not in json.dumps(stripe.sessions)
+    assert "Al Noor" not in json.dumps(polar.checkouts)
+    assert polar.checkouts[order["checkout_id"]]["products"] == ["prod-y1"]
 
     status = client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json()
     assert status == {"status": "pending"}
 
-    body, header = signed(completed(stripe.sessions[order["stripe_session"]]))
-    assert client.post("/stripe/webhook", content=body, headers={"stripe-signature": header}).status_code == 200
+    body, h = signed(order_paid(order["checkout_id"]))
+    assert client.post("/payments/webhook", content=body, headers=h).status_code == 200
 
     paid = client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json()
     assert paid["status"] == "paid"
@@ -227,25 +249,25 @@ def test_buy_then_webhook_delivers_a_valid_code(shop):
     assert paid["expires"] == claims["exp"]
 
     # A repeated webhook keeps the first code.
-    client.post("/stripe/webhook", content=body, headers={"stripe-signature": header})
+    client.post("/payments/webhook", content=body, headers=h)
     again = client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json()
     assert again["code"] == paid["code"]
 
 
-def test_missed_webhook_poll_asks_stripe(shop):
-    client, stripe, st = shop
+def test_missed_webhook_poll_asks_polar(shop):
+    client, polar, st = shop
     b = client.post("/buy", json={"plan": "m6", "name": "Sun Co"}).json()
-    sid = st.orders[b["order"]]["stripe_session"]
-    stripe.sessions[sid]["payment_status"] = "paid"
+    cid = st.orders[b["order"]]["checkout_id"]
+    polar.checkouts[cid]["status"] = "succeeded"
     r = client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json()
     assert r["status"] == "paid"
     assert check_code(r["code"])["name"] == "Sun Co"
 
 
-def test_stripe_down_on_poll_stays_pending(shop):
-    client, stripe, _ = shop
+def test_polar_down_on_poll_stays_pending(shop):
+    client, polar, _ = shop
     b = client.post("/buy", json={"plan": "y1", "name": "A"}).json()
-    stripe.fail = True
+    polar.fail = True
     assert client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json() == {"status": "pending"}
     assert client.post("/buy", json={"plan": "y1", "name": "A"}).status_code == 502
 
@@ -267,19 +289,30 @@ def test_bad_requests_rejected(shop):
 
 
 def test_forged_or_unpaid_webhook_issues_nothing(shop):
-    client, stripe, st = shop
+    client, polar, st = shop
     b = client.post("/buy", json={"plan": "y1", "name": "A"}).json()
-    session = stripe.sessions[st.orders[b["order"]]["stripe_session"]]
-    body, header = signed(completed(session), secret="whsec_forged")
-    assert client.post("/stripe/webhook", content=body, headers={"stripe-signature": header}).status_code == 400
-    unpaid = {"type": "checkout.session.completed", "data": {"object": {**session, "payment_status": "unpaid"}}}
-    body, header = signed(unpaid)
-    assert client.post("/stripe/webhook", content=body, headers={"stripe-signature": header}).status_code == 200
-    # A session that is not this order's (e.g. another shop's event) is ignored.
-    other = completed({**session, "id": "cs_other"})
-    body, header = signed(other)
-    client.post("/stripe/webhook", content=body, headers={"stripe-signature": header})
+    cid = st.orders[b["order"]]["checkout_id"]
+    forged = "whsec_" + base64.b64encode(b"not the shop's key at all!!").decode()
+    body, h = signed(order_paid(cid), secret=forged)
+    assert client.post("/payments/webhook", content=body, headers=h).status_code == 400
+    for event in (
+        order_paid(cid, status="pending", paid=False),
+        {"type": "order.created", "data": {"checkout_id": cid, "status": "pending"}},
+        {"type": "checkout.updated", "data": {"id": cid, "status": "confirmed"}},
+        order_paid("chk-someone-else"),
+    ):
+        body, h = signed(event)
+        assert client.post("/payments/webhook", content=body, headers=h).status_code == 200
     assert st.orders[b["order"]]["code"] is None
+
+
+def test_checkout_succeeded_event_also_delivers(shop):
+    client, _, st = shop
+    b = client.post("/buy", json={"plan": "y1", "name": "A"}).json()
+    cid = st.orders[b["order"]]["checkout_id"]
+    body, h = signed({"type": "checkout.updated", "data": {"id": cid, "status": "succeeded"}})
+    client.post("/payments/webhook", content=body, headers=h)
+    assert st.orders[b["order"]]["code"] is not None
 
 
 # ------------------------------------------------------------- Postgres
@@ -289,11 +322,11 @@ def test_orders_table_round_trip(store: Store):
     with store.connect() as c:
         c.execute("DROP TABLE IF EXISTS orders")
     store.create_tables()
-    stripe = FakeStripe()
+    polar = FakePolar()
     s = Settings(database_url=URL, data_dir=DATA, pay=settings())
-    with TestClient(create_app(s, store, Payments(s.pay, stripe=stripe))) as client:
+    with TestClient(create_app(s, store, Payments(s.pay, provider=polar))) as client:
         b = client.post("/buy", json={"plan": "y1", "name": "Al Noor Solar"}).json()
-        stripe.sessions[store.order(b["order"])["stripe_session"]]["payment_status"] = "paid"
+        polar.checkouts[store.order(b["order"])["checkout_id"]]["status"] = "succeeded"
         r = client.get(f"/buy/{b['order']}", headers={"x-order-token": b["token"]}).json()
     assert check_code(r["code"])["name"] == "Al Noor Solar"
     cols = {
@@ -303,3 +336,10 @@ def test_orders_table_round_trip(store: Store):
         .fetchall()
     }
     assert not any("ip" == c or "addr" in c or "agent" in c for c in cols)
+
+
+def test_standard_webhooks_published_vector():
+    # Test vector from the Standard Webhooks specification (Polar uses it).
+    key = webhook_keys("whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw")[0]
+    sig = sign_webhook(key, "msg_p5jXN8AQM9LWM0D4loKWxJek", "1614265330", b'{"test": 2432232314}')
+    assert sig == "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE="

@@ -6,8 +6,8 @@ import '../services/platform.dart' show kApiBase;
 import '../services/services.dart';
 
 /// Card payment for an installer code (direct build only), through the Shams
-/// API and Stripe Checkout. Card details are typed on Stripe's own page, never
-/// in Shams. The app sends only the plan and the name to print on reports.
+/// API and Polar (merchant of record, hosted checkout). Card details are
+/// typed on Polar's own page, never in Shams. The app sends only the plan and the name to print on reports.
 ///
 /// The API sleeps on Render's free tier and can take about a minute to wake,
 /// so callers show "connecting…" and never block anything else on it.
@@ -65,7 +65,7 @@ class CardCheckout {
 
   static const _pendingKey = 'installer.pendingOrder';
 
-  /// Stripe Checkout sessions expire after 24 h; older orders are dropped.
+  /// Checkout sessions expire; orders older than this are dropped.
   static const pendingLife = Duration(hours: 48);
 
   Future<CardShop> shop() async {

@@ -1,5 +1,5 @@
 """HTTP API: /health, /contribute, and the installer-code purchase
-endpoints (/buy, /stripe/webhook; see payments.py).
+endpoints (/buy, /payments/webhook; see payments.py).
 
 Privacy: no IP address is stored or logged. Run uvicorn with
 --no-access-log and without --proxy-headers (see Dockerfile); this app logs
@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from .config import Settings
 from .db import Store, utcnow
-from .payments import Payments, new_order_id, new_token, token_hash, verify_webhook
+from .payments import Payments, new_order_id, new_token, paid_checkout_id, token_hash, verify_webhook
 from .schema import Contribution
 
 
@@ -118,12 +118,12 @@ def create_app(
             }
         )
         try:
-            session = pay.stripe.create_session(order_id, plan, s.pay.site_url)
+            checkout = pay.provider.create_checkout(order_id, plan, s.pay.site_url)
         except httpx.HTTPError as e:
-            log.warning("stripe checkout session failed")
+            log.warning("payment provider: checkout failed")
             raise HTTPException(502, "payment provider unavailable") from e
-        st.set_session(order_id, session["id"])
-        return {"order": order_id, "token": token, "url": session["url"]}
+        st.set_session(order_id, checkout["id"])
+        return {"order": order_id, "token": token, "url": checkout["url"]}
 
     @app.get("/buy/{order_id}")
     def order_status(order_id: str, x_order_token: str = Header(default="")) -> dict:
@@ -132,28 +132,27 @@ def create_app(
             raise HTTPException(404, "no such order")
         if order["code"] is not None:
             return _deliver(order)
-        # Webhook missed or late: ask Stripe directly.
-        if order["stripe_session"] and pay.stripe is not None:
+        # Webhook missed or late: ask the payment provider directly.
+        if order["checkout_id"] and pay.provider is not None:
             try:
-                session = pay.stripe.get_session(order["stripe_session"])
+                paid = pay.provider.checkout_paid(order["checkout_id"])
             except httpx.HTTPError:
                 return {"status": "pending"}
-            if session.get("payment_status") == "paid":
+            if paid:
                 return _deliver(order)
         return {"status": "pending"}
 
-    @app.post("/stripe/webhook")
-    async def stripe_webhook(request: Request, stripe_signature: str = Header(default="")) -> dict:
+    @app.post("/payments/webhook")
+    async def payments_webhook(request: Request) -> dict:
         body = await request.body()
         try:
-            event = verify_webhook(body, stripe_signature, s.pay.webhook_secret)
+            event = verify_webhook(body, dict(request.headers), s.pay.webhook_secret)
         except ValueError as e:
             raise HTTPException(400, "bad signature") from e
-        if event.get("type") in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
-            session = event["data"]["object"]
-            order_id = (session.get("metadata") or {}).get("order") or session.get("client_reference_id")
-            order = st.order(order_id) if order_id else None
-            if order and order["stripe_session"] == session.get("id") and session.get("payment_status") == "paid":
+        checkout_id = paid_checkout_id(event)
+        if checkout_id:
+            order = st.order_by_checkout(checkout_id)
+            if order:
                 _deliver(order)
         return {"received": True}
 

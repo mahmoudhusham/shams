@@ -14,15 +14,18 @@ services:
     envVars:
       - key: DATABASE_URL
         sync: false
-      # Card payment for installer codes (optional; see backend/shams_api/config.py).
-      # Without these, the app offers Bankak / bank transfer only.
-      - key: STRIPE_SECRET_KEY
+      # Card payment for installer codes through Polar (optional; see
+      # backend/shams_api/config.py). Without these, the app offers Bankak /
+      # bank transfer only.
+      - key: POLAR_ACCESS_TOKEN
         sync: false
-      - key: STRIPE_WEBHOOK_SECRET
+      - key: POLAR_WEBHOOK_SECRET
         sync: false
+      - key: POLAR_SERVER
+        value: sandbox
       - key: SHAMS_INSTALLER_PRIVATE_KEY
         sync: false
       - key: SHAMS_PLANS
-        value: '[{"id":"y1","label":"1 year","days":365,"amount":2500,"currency":"usd"},{"id":"m6","label":"6 months","days":182,"amount":1500,"currency":"usd"}]'
+        sync: false
       - key: OPENMETEO_COMMERCIAL_CONFIRMED
         value: "no"

@@ -1,23 +1,27 @@
-"""Card payment for installer codes, through Stripe Checkout (hosted page).
+"""Card payment for installer codes, through Polar (polar.sh), a merchant of
+record: Polar takes the card on its own hosted checkout page, handles tax
+worldwide and pays the seller out (Turkey included), so no website approval
+or local payment company is needed.
 
 Flow (direct build only; the family app never calls these endpoints):
-1. App → POST /buy {plan, name}. We create an order and a Stripe Checkout
-   Session, and return the payment page URL plus a secret order token.
-2. The installer pays on Stripe's page (card details never touch Shams).
-3. Stripe → POST /stripe/webhook (signed). We sign an activation code with the
-   installer private key and keep it on the order.
+1. App → POST /buy {plan, name}. We create an order and a Polar checkout
+   session, and return the checkout URL plus a secret order token.
+2. The installer pays on Polar's page (card details never touch Shams).
+3. Polar → POST /payments/webhook (`order.paid`, signed). We sign an
+   activation code with the installer private key and keep it on the order.
 4. App polls GET /buy/{order} with the token and activates itself. If the
-   webhook was missed, the poll asks Stripe directly, so a paid order always
+   webhook was missed, the poll asks Polar directly, so a paid order always
    gets its code.
 
 Only what the code needs is stored: plan, price, the name to print on the
-installer's reports, the Stripe session ID, and the code. No IP address, no
-card data, nothing about families. The installer name is not sent to Stripe.
+installer's reports, the Polar checkout ID, and the code. No IP address, no
+card data, nothing about families. The installer name is not sent to Polar.
 """
 
 from __future__ import annotations
 
 import base64
+import binascii
 import hashlib
 import hmac
 import json
@@ -33,7 +37,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from .config import PaySettings
 
 CODE_PREFIX = "SHI1"
-STRIPE_API = "https://api.stripe.com/v1"
+POLAR_API = {"production": "https://api.polar.sh", "sandbox": "https://sandbox-api.polar.sh"}
+POLAR_VERSION = "2026-10"
 WEBHOOK_TOLERANCE_S = 300
 
 
@@ -42,8 +47,9 @@ class Plan:
     id: str
     label: str
     days: int
-    amount: int  # smallest currency unit (cents)
+    amount: int  # smallest currency unit (cents); shown in the app, must match the Polar product
     currency: str
+    product: str = ""  # Polar product ID
 
     def public(self) -> dict:
         return {"id": self.id, "label": self.label, "days": self.days, "amount": self.amount, "currency": self.currency}
@@ -60,8 +66,9 @@ def parse_plans(raw: str) -> list[Plan]:
             days=int(p["days"]),
             amount=int(p["amount"]),
             currency=str(p["currency"]).lower(),
+            product=str(p.get("product", "")),
         )
-        if not (1 <= plan.days <= 3660 and plan.amount > 0 and len(plan.currency) == 3):
+        if not (1 <= plan.days <= 3660 and plan.amount > 0 and len(plan.currency) == 3 and plan.product):
             raise ValueError(f"bad plan {p}")
         out.append(plan)
     return out
@@ -89,70 +96,100 @@ def load_private_key(pem: str) -> Ed25519PrivateKey:
     return k
 
 
-def verify_webhook(body: bytes, header: str, secret: str, now: float | None = None) -> dict:
-    """Stripe-Signature: t=<unix>,v1=<hex hmac-sha256 of "t.body">."""
-    parts: dict[str, list[str]] = {}
-    for item in header.split(","):
-        k, _, v = item.strip().partition("=")
-        parts.setdefault(k, []).append(v)
+def webhook_keys(secret: str) -> list[bytes]:
+    """Standard Webhooks: `whsec_` + base64 key. Polar endpoints made before
+    September 2026 used the UTF-8 bytes of the whole string; accept both."""
+    keys = []
+    if secret.startswith("whsec_"):
+        try:
+            keys.append(base64.b64decode(secret[len("whsec_") :], validate=True))
+        except binascii.Error:
+            pass
+    keys.append(secret.encode())
+    return keys
+
+
+def sign_webhook(key: bytes, msg_id: str, timestamp: str, body: bytes) -> str:
+    mac = hmac.new(key, f"{msg_id}.{timestamp}.".encode() + body, hashlib.sha256).digest()
+    return "v1," + base64.b64encode(mac).decode()
+
+
+def verify_webhook(body: bytes, headers: dict[str, str], secret: str, now: float | None = None) -> dict:
+    """Standard Webhooks signature: webhook-id, webhook-timestamp,
+    webhook-signature = space-separated "v1,<base64 hmac-sha256>"."""
+    msg_id = headers.get("webhook-id", "")
+    ts = headers.get("webhook-timestamp", "")
+    sigs = headers.get("webhook-signature", "").split()
+    if not (msg_id and ts and sigs and secret):
+        raise ValueError("missing webhook headers")
     try:
-        t = int(parts["t"][0])
-    except (KeyError, ValueError) as e:
-        raise ValueError("no timestamp") from e
+        t = int(ts)
+    except ValueError as e:
+        raise ValueError("bad timestamp") from e
     if abs((now or time.time()) - t) > WEBHOOK_TOLERANCE_S:
         raise ValueError("timestamp outside tolerance")
-    expected = hmac.new(secret.encode(), f"{t}.".encode() + body, hashlib.sha256).hexdigest()
-    if not any(hmac.compare_digest(expected, v) for v in parts.get("v1", [])):
-        raise ValueError("signature does not match")
-    return json.loads(body)
+    for key in webhook_keys(secret):
+        expected = sign_webhook(key, msg_id, ts, body)
+        if any(hmac.compare_digest(expected, s) for s in sigs):
+            return json.loads(body)
+    raise ValueError("signature does not match")
 
 
-class Stripe:
-    """The two Stripe calls Shams needs, over plain HTTPS (no SDK)."""
+class Polar:
+    """The two Polar calls Shams needs, over plain HTTPS (no SDK)."""
 
-    def __init__(self, key: str, client: httpx.Client | None = None):
-        self.key = key
+    def __init__(self, token: str, server: str = "production", client: httpx.Client | None = None):
+        self.token = token
+        self.base = POLAR_API[server]
         self.client = client or httpx.Client(timeout=20)
 
-    def create_session(self, order_id: str, plan: Plan, site_url: str) -> dict:
+    def _headers(self) -> dict:
+        return {"Authorization": f"Bearer {self.token}", "Polar-Version": POLAR_VERSION}
+
+    def create_checkout(self, order_id: str, plan: Plan, site_url: str) -> dict:
         r = self.client.post(
-            f"{STRIPE_API}/checkout/sessions",
-            auth=(self.key, ""),
-            headers={"Idempotency-Key": f"shams-order-{order_id}"},
-            data={
-                "mode": "payment",
-                "client_reference_id": order_id,
-                "metadata[order]": order_id,
-                "line_items[0][quantity]": "1",
-                "line_items[0][price_data][currency]": plan.currency,
-                "line_items[0][price_data][unit_amount]": str(plan.amount),
-                "line_items[0][price_data][product_data][name]": f"Shams installer mode: {plan.label}",
+            f"{self.base}/v1/checkouts/",
+            headers=self._headers(),
+            json={
+                "products": [plan.product],
+                "metadata": {"shams_order": order_id},
                 "success_url": f"{site_url}/paid.html",
-                "cancel_url": f"{site_url}/paid.html?cancelled=1",
+                "allow_discount_codes": False,
             },
         )
         r.raise_for_status()
-        return r.json()
+        j = r.json()
+        return {"id": j["id"], "url": j["url"]}
 
-    def get_session(self, session_id: str) -> dict:
-        r = self.client.get(f"{STRIPE_API}/checkout/sessions/{session_id}", auth=(self.key, ""))
+    def checkout_paid(self, checkout_id: str) -> bool:
+        r = self.client.get(f"{self.base}/v1/checkouts/{checkout_id}", headers=self._headers())
         r.raise_for_status()
-        return r.json()
+        return r.json().get("status") == "succeeded"
+
+
+def paid_checkout_id(event: dict) -> str | None:
+    """The checkout ID of a paid order/checkout event, else None."""
+    data = event.get("data") or {}
+    if event.get("type") == "order.paid" and (data.get("paid", True) and data.get("status", "paid") == "paid"):
+        return data.get("checkout_id")
+    if event.get("type") == "checkout.updated" and data.get("status") == "succeeded":
+        return data.get("id")
+    return None
 
 
 class Payments:
-    def __init__(self, s: PaySettings, stripe: Stripe | None = None):
+    def __init__(self, s: PaySettings, provider: Polar | None = None):
         self.s = s
         self.plans = parse_plans(s.plans_json)
         self.key = load_private_key(s.private_key_pem) if s.private_key_pem else None
-        self.stripe = stripe or (Stripe(s.stripe_key) if s.stripe_key else None)
+        self.provider = provider or (Polar(s.polar_token, s.polar_server) if s.polar_token else None)
 
     @property
     def live(self) -> bool:
-        return self.s.stripe_key.startswith(("sk_live_", "rk_live_"))
+        return self.s.polar_server == "production"
 
     def closed_reason(self) -> str | None:
-        if not (self.stripe and self.key and self.plans and self.s.webhook_secret):
+        if not (self.provider and self.key and self.plans and self.s.webhook_secret):
             return "not_configured"
         if self.live and not self.s.commercial_confirmed:
             # CLAUDE.md: switch to an Open-Meteo commercial plan before the first paid code.

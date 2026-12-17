@@ -15,7 +15,7 @@ import 'payment.dart';
 
 /// "Buy an installer code" (direct build only).
 ///
-/// Main way: pay by card on Stripe's hosted page; the code arrives by itself
+/// Main way: pay by card on Polar's hosted page; the code arrives by itself
 /// and installer mode switches on. Other way: Bankak or bank transfer, then
 /// the receipt on WhatsApp, and the code comes back by hand.
 class BuyCodeScreen extends StatefulWidget {
