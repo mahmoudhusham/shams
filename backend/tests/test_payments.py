@@ -8,7 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import time
-from datetime import date
+from datetime import UTC, date, datetime
 
 import httpx
 import pytest
@@ -245,7 +245,8 @@ def test_buy_then_webhook_delivers_a_valid_code(shop):
     assert paid["status"] == "paid"
     claims = check_code(paid["code"])
     assert claims["name"] == "Al Noor Solar"
-    assert (date.fromisoformat(claims["exp"]) - date.today()).days == 365
+    # The server dates codes in UTC.
+    assert (date.fromisoformat(claims["exp"]) - datetime.now(UTC).date()).days == 365
     assert paid["expires"] == claims["exp"]
 
     # A repeated webhook keeps the first code.
