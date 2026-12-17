@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:image_picker/image_picker.dart';
@@ -134,9 +134,11 @@ class _InstallerHomeScreenState extends State<InstallerHomeScreen> {
                       await app.services.sharer.shareFile(Uint8List.fromList(utf8.encode(store.exportJson())),
                           'shams_installer_backup.json', 'application/json', s.t('inst.export'));
                     case 'import':
-                      final r = await FilePicker.pickFiles(withData: true);
-                      final bytes = r?.files.single.bytes;
-                      if (bytes == null) return;
+                      final f = await openFile(acceptedTypeGroups: const [
+                        XTypeGroup(label: 'JSON', extensions: ['json'], mimeTypes: ['application/json'])
+                      ]);
+                      if (f == null) return;
+                      final bytes = await f.readAsBytes();
                       try {
                         final n = await store.importJson(utf8.decode(bytes));
                         if (context.mounted) {

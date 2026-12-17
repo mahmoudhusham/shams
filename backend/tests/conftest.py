@@ -25,6 +25,7 @@ def store() -> Store:
         pytest.fail(f"Postgres not reachable at TEST_DATABASE_URL ({URL})")
     with st.connect() as c:
         c.execute("DROP TABLE IF EXISTS contributions")
+    st.create_tables()
     return st
 
 
