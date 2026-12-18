@@ -1,5 +1,5 @@
 # Fetches Open-Meteo every 3 h and publishes static forecast files to GitHub
-# Pages (forecast/{area}.json + forecast/index.json, plus privacy.html).
+# Pages (forecast/{area}.json + forecast/index.json, plus privacy.html and paid.html).
 # Phones download these files; nothing calls Open-Meteo per user.
 #
 # One-time setup: Settings → Pages → Source: "GitHub Actions".
@@ -36,7 +36,7 @@ jobs:
           OPENMETEO_API_KEY: ${{ secrets.OPENMETEO_API_KEY }}
         run: python scripts/build_forecast.py --out site --max-calls 300
       - name: Static pages
-        run: cp docs/privacy.html docs/index.html site/
+        run: cp docs/privacy.html docs/index.html docs/paid.html site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with: { path: site }
